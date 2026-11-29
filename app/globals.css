@@ -3506,6 +3506,25 @@ html[data-theme="dark"] .app-shell.fast-shell .transaction-list,
 html[data-theme="dark"] .app-shell.fast-shell .panel.transaction-table-panel { background: var(--surface); }
 
 /* Accounts-first FastBudget layout */
+.fb-ledger-card { padding: 0; overflow: hidden; }
+.fb-ledger-month, .fb-ledger-total, .fb-ledger-search { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; }
+.fb-ledger-month button, .fb-ledger-more { border: 0; background: transparent; cursor: pointer; color: #616161; font: inherit; font-size: 20px; }
+.fb-ledger-month strong { font-size: 16px; font-weight: 600; }
+.fb-ledger-search { border-top: 1px solid #f0f0f0; }
+.fb-ledger-search input { width: 100%; border: 0; background: transparent; font: inherit; outline: none; }
+.fb-ledger-total { border-top: 1px solid #f0f0f0; font-size: 13px; color: #757575; }
+.fb-ledger-total b { font-size: 14px; }
+.fb-ledger-list { border-top: 1px solid #f0f0f0; }
+.fb-ledger-row { position: relative; display: grid; grid-template-columns: 4px minmax(0,1fr) auto auto; gap: 10px; align-items: center; padding: 12px 8px 12px 0; border-bottom: 1px solid #f3f3f3; background: #fff; }
+.fb-ledger-row::before { content: ""; width: 4px; align-self: stretch; background: #9e9e9e; }
+.fb-ledger-row.is-expense::before, .fb-ledger-row.is-reimbursement::before { background: #f44336; }
+.fb-ledger-row.is-income::before, .fb-ledger-row.is-contribution::before { background: #43a047; }
+.fb-ledger-row strong { display: block; font-size: 14px; font-weight: 500; }
+.fb-ledger-row small { display: block; margin-top: 2px; color: #9e9e9e; font-size: 12px; }
+.fb-ledger-row > b { direction: ltr; unicode-bidi: plaintext; white-space: nowrap; }
+.fb-ledger-menu { position: absolute; inset-inline-end: 36px; top: 34px; z-index: 3; display: grid; min-width: 120px; background: #fff; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.16); }
+.fb-ledger-menu button { border: 0; background: transparent; text-align: start; padding: 10px 12px; cursor: pointer; font: inherit; }
+.fb-ledger-menu button:hover { background: #f5f5f5; }
 .fb-overview-head {
   display: flex;
   align-items: end;

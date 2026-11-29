@@ -2859,6 +2859,28 @@ function Overview({ data, fullData, locale, scope, onScope, onOpenAccount, onVie
       </article>
 
       <article className="fb-card">
+        <h3>{locale === "ar" ? "الشهر الماضي" : "Last month"}</h3>
+        {(() => {
+          const previous = new Date();
+          previous.setDate(1);
+          previous.setMonth(previous.getMonth() - 1);
+          const key = previous.toISOString().slice(0, 7);
+          const income = spaces.reduce((sum, space) => sum + monthIncomeForSpace(fullData, space, key), 0);
+          const spend = spaces.reduce((sum, space) => sum + monthSpendForSpace(fullData, space, key), 0);
+          const net = income - spend;
+          return (
+            <div className="fb-month-grid">
+              <div>
+                <div className="fb-summary-row"><span className="fb-up">↑</span><b className="amount-positive">{formatMoney(income, currency, locale)}</b></div>
+                <div className="fb-summary-row"><span className="fb-down">↓</span><b className="amount-negative">{formatMoney(spend, currency, locale)}</b></div>
+                <div className="fb-summary-row fb-summary-total"><span /><b className={net < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(net, currency, locale)}</b></div>
+              </div>
+            </div>
+          );
+        })()}
+      </article>
+
+      <article className="fb-card">
         <div className="fb-card-head">
           <h3>{locale === "ar" ? "الحسابات" : "Accounts"}</h3>
           <button type="button" className="secondary-button compact" onClick={onAddWallet}><Plus size={14} />{t.newWallet}</button>
@@ -4374,18 +4396,25 @@ function TransactionsView({ data, locale, onChanged }: { data: DashboardData; lo
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<Transaction | null>(null);
   const [working, setWorking] = useState(false);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(5);
-  const t = copy[locale];
-  const canExport = planHasFeature(planFeaturesOf(data), "exports");
+  const [monthOffset, setMonthOffset] = useState(0);
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const cursor = new Date();
+  cursor.setDate(1);
+  cursor.setMonth(cursor.getMonth() + monthOffset);
+  const monthKey = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, "0")}`;
+  const monthLabel = cursor.toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB", { month: "long", year: "numeric" });
   const rows = useMemo(() => {
     const filtered = data.transactions
       .filter(isListedTransaction)
-      .filter((transaction) => matchesEntryNo(transaction.seq_no, query) || transactionName(transaction, locale).toLowerCase().includes(query.toLowerCase()));
+      .filter((transaction) => String(transaction.occurred_at).slice(0, 7) === monthKey)
+      .filter((transaction) => !query.trim() || matchesEntryNo(transaction.seq_no, query) || transactionName(transaction, locale).toLowerCase().includes(query.toLowerCase()));
     return sortTransactionsNewest(filtered);
-  }, [data.transactions, locale, query]);
-  const paged = pageTransactions(rows, page, pageSize);
-  useEffect(() => { setPage(1); }, [query, pageSize]);
+  }, [data.transactions, locale, query, monthKey]);
+  const currency = data.spaces[0]?.currency ?? "OMR";
+  const monthNet = rows.filter(isLiveTransaction).reduce((sum, row) => {
+    const signed = ["income", "contribution"].includes(row.kind) ? row.amount_minor : -Math.abs(row.amount_minor);
+    return sum + signed;
+  }, 0);
   const voidTxn = async (transaction: Transaction) => {
     if (!window.confirm(locale === "ar" ? "إلغاء هذه العملية؟ تبقى في السجل بحالة ملغاة ويُعكس أثرها على الرصيد." : "Void this transaction? It stays in the ledger as voided and its balance effect is reversed.")) return;
     setWorking(true);
@@ -4424,26 +4453,43 @@ function TransactionsView({ data, locale, onChanged }: { data: DashboardData; lo
       setWorking(false);
     }
   };
-  return <div className="dashboard-stack fast-txns">
-    <div className="section-title"><div><h2>{t.allTransactions}</h2><p>{locale === "ar" ? "قائمة بسيطة — التعديل من الصف" : "Simple list — edit from each row"}</p></div>
-      <button className={`secondary-button${canExport ? "" : " is-plan-locked"}`} onClick={() => {
-        if (!canExport) { goToPricing(); return; }
-        const csv = [["date", "description", "kind", "amount_minor"], ...data.transactions.map((row) => [row.occurred_at, transactionName(row, locale), row.kind, String(row.amount_minor)])]
-          .map((row) => row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(","))
-          .join("\n");
-        const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-        const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = "wazen-transactions.csv"; link.click(); URL.revokeObjectURL(link.href);
-      }}><Download size={16} />{t.export}{canExport ? null : <PlanLockBadge locale={locale} />}</button>
-    </div>
-    <article className="panel transaction-table-panel">
-      <label className="search-field"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t.search} /></label>
-      <div className="transaction-list">
-        {paged.rows.map((transaction) => (
-          <TransactionRow key={transaction.id} transaction={transaction} data={data} locale={locale} onEdit={setEditing} onVoid={(txn) => { if (!working) void voidTxn(txn); }} onRestore={(txn) => { if (!working) void restoreTxn(txn); }} />
-        ))}
-        {!paged.rows.length && <Empty locale={locale} />}
+  return <div className="dashboard-stack fast-txns fb-ledger">
+    <article className="fb-card fb-ledger-card">
+      <div className="fb-ledger-month">
+        <button type="button" onClick={() => setMonthOffset((value) => value - 1)} aria-label={locale === "ar" ? "الشهر السابق" : "Previous month"}>‹</button>
+        <strong>{monthLabel}</strong>
+        <button type="button" onClick={() => setMonthOffset((value) => value + 1)} aria-label={locale === "ar" ? "الشهر التالي" : "Next month"}>›</button>
       </div>
-      <TransactionPager locale={locale} page={paged.page} pages={paged.pages} size={paged.size} total={paged.total} truncated={paged.truncated} onPage={setPage} onSize={(next) => { setPageSize(next); setPage(1); }} />
+      <label className="fb-ledger-search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={locale === "ar" ? "بحث" : "Search"} /></label>
+      <div className="fb-ledger-total">
+        <span>{locale === "ar" ? `معاملات: ${rows.length}` : `Transactions: ${rows.length}`}</span>
+        <b className={monthNet < 0 ? "amount-negative" : "amount-positive"}>{locale === "ar" ? "المجموع:" : "Total:"} {formatMoney(monthNet, currency, locale)}</b>
+      </div>
+      <div className="fb-ledger-list">
+        {rows.map((transaction) => {
+          const space = data.spaces.find((item) => item.id === transaction.space_id);
+          const positive = ["income", "contribution"].includes(transaction.kind);
+          const amount = positive ? transaction.amount_minor : -Math.abs(transaction.amount_minor);
+          return (
+            <div key={transaction.id} className={`fb-ledger-row is-${transaction.kind}${isLiveTransaction(transaction) ? "" : " is-inactive"}`}>
+              <div>
+                <strong>{transactionName(transaction, locale)}</strong>
+                <small>{space ? nameOf(space, locale) : "—"} · {new Date(transaction.occurred_at).toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB")}</small>
+              </div>
+              <b className={positive ? "amount-positive" : "amount-negative"}>{formatMoney(amount, space?.currency ?? currency, locale)}</b>
+              <button type="button" className="fb-ledger-more" aria-label={locale === "ar" ? "خيارات" : "More"} onClick={() => setMenuId((current) => current === transaction.id ? null : transaction.id)}><MoreVertical size={16} /></button>
+              {menuId === transaction.id ? (
+                <div className="fb-ledger-menu">
+                  <button type="button" onClick={() => { setEditing(transaction); setMenuId(null); }}>{locale === "ar" ? "تعديل" : "Edit"}</button>
+                  {isLiveTransaction(transaction) ? <button type="button" onClick={() => { setMenuId(null); if (!working) void voidTxn(transaction); }}>{locale === "ar" ? "حذف" : "Delete"}</button> : null}
+                  {!isLiveTransaction(transaction) ? <button type="button" onClick={() => { setMenuId(null); if (!working) void restoreTxn(transaction); }}>{locale === "ar" ? "استعادة" : "Restore"}</button> : null}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+        {!rows.length && <Empty locale={locale} />}
+      </div>
     </article>
     {editing && <EditTransactionModal data={data} locale={locale} transaction={editing} onClose={() => setEditing(null)} onSaved={(next) => { onChanged(next); setEditing(null); }} />}
   </div>;
