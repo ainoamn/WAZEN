@@ -68,9 +68,16 @@ export function readDashboardCache<T>(): T | null {
   return (cache?.data as T | undefined) ?? null;
 }
 
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+
 export function writeDashboardCache(data: unknown) {
   cache = { data, at: Date.now() };
-  persist(cache);
+  // Debounce localStorage stringify — full dashboard JSON blocks the main thread.
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    if (cache) persist(cache);
+  }, 400);
 }
 
 export function clearDashboardCache() {

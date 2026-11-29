@@ -200,6 +200,7 @@ type TripExpense = { id: string; space_id: string; paid_by_member_id: string; pa
 type ExpenseSplit = { id: string; expense_id: string; member_id: string; display_name: string; share_minor: number };
 type Settlement = { id: string; space_id: string; from_member_id: string; to_member_id: string; from_member_name: string | null; to_member_name: string | null; amount_minor: number; status: string; settled_at?: string | null; created_at?: string; expense_id?: string | null };
 type DashboardData = { user: User; googleContactsClientId?: string; spaces: Space[]; members: Member[]; transactions: Transaction[]; plans: Record<string, unknown>[]; circleTurns: CircleTurn[]; tripExpenses: TripExpense[]; expenseSplits: ExpenseSplit[]; settlements: Settlement[]; workspaceAlerts?: Array<{ id: string; severity: "info" | "warning" | "danger"; href?: string; ar: string; en: string; inviteId?: string }>; pendingInvites?: Array<{ id: string; spaceId: string; spaceNameAr: string | null; spaceNameEn: string | null; expiresAt: string; inviterName: string | null }>; notifications?: Array<{ id: string; severity: "info" | "warning" | "danger"; titleAr: string; titleEn: string; bodyAr: string; bodyEn: string; href?: string | null; readAt?: string | null; createdAt: string; dedupeKey?: string | null }>; entitlements?: { features: string[]; walletLimit: number; memberLimit: number; transactionLimit?: number; recordLimit?: number; userLimit?: number; dailyTransactionLimit?: number; monthlyTransactionLimit?: number; printLimit?: number; status: string; usage?: { transactionsTotal: number; transactionsToday: number; transactionsThisMonth: number; printsThisMonth: number }; warnings?: Array<{ kind: string; used: number; limit: number }>; retention?: { graceEndsAt: string; spaceCount: number; spaceTypes: string[]; userVisibleDays: number } | null }; installments?: Array<{ id: string; member_id: string; space_id: string; period_index: number; period_key: string; amount_minor: number; paid_minor: number; status: string; due_at?: string }>; contacts?: Array<{ id: string; display_name: string; email: string | null; phone: string | null }>; periods?: Array<{ id: string; space_id: string; label: string; starts_at: string; ends_at?: string | null; closed_at?: string | null; reopened_at?: string | null; closed_by_name?: string | null; reopened_by_name?: string | null; reopen_count?: number; status: string }>; periodEvents?: Array<{ id: string; space_id: string; period_id?: string | null; actor_name?: string | null; action: string; summary_ar?: string | null; summary_en?: string | null; created_at: string }>; personalAccounts?: Array<{ id: string; space_id: string; name: string; kind: string; opening_minor: number; balance_minor?: number }>; personalRules?: Array<{ id: string; space_id: string; account_id?: string | null; kind: string; name: string; amount_mode: string; schedule?: string; amount_minor: number; due_day: number; starts_at: string; ends_at?: string | null; total_minor: number; duration_months: number; paid_minor: number; status: string; category?: string | null }>; personalOccurrences?: Array<{ id: string; rule_id: string; space_id: string; account_id?: string | null; period_key: string; due_at: string; expected_minor: number; actual_minor?: number | null; status: string; transaction_id?: string | null; rule_name?: string; rule_kind?: string; amount_mode?: string; rule_category?: string | null }>; payoutAccounts?: Array<{ space_id: string; label: string; account_number: string; linked_member_id?: string | null }>; familyEvents?: Array<{ id: string; space_id: string; title: string; kind: string; target_at: string; expected_minor: number; status: string; projectedMinor?: number; scheduledInflowMinor?: number; shortfallMinor?: number; needsBoost?: boolean }>; spaceHoldings?: Array<{ id: string; space_id: string; name: string; kind: string; amount_minor: number; notes?: string | null; acquired_at: string; matures_at?: string | null; expected_return_minor?: number; status?: string; created_at?: string }>; spaceLinks?: Array<{ hub_space_id: string; linked_space_id: string; status: string }>; spaceBankLinks?: Array<{ hub_space_id: string; linked_space_id: string; account_id: string }> };
+type WritePatch = (next: Partial<DashboardData>, options?: { sync?: "soft" | "force" | "none" }) => void;
 
 const copy = {
   ar: {
@@ -1233,6 +1234,8 @@ function dashboardError(code: string, locale: Locale) {
       TRANSACTION_NOT_VOIDED: "هذه العملية ليست ملغاة حتى تُستعاد.",
       CANNOT_RESTORE_SUPERSEDED: "لا يمكن استعادة عملية مستبدلة بتعديل. استخدم السجل الحالي.",
       ALREADY_VOIDED: "العملية ملغاة مسبقاً.",
+      VOID_FAILED: "تعذر إلغاء العملية. حدّث الصفحة وحاول مرة أخرى.",
+      RESTORE_FAILED: "تعذر استعادة العملية. حدّث الصفحة وحاول مرة أخرى.",
     }
     : {
       INTERNAL_ERROR: "Could not complete the delete. Refresh and try again.",
@@ -1275,6 +1278,8 @@ function dashboardError(code: string, locale: Locale) {
       TRANSACTION_NOT_VOIDED: "This transaction is not voided, so it cannot be restored.",
       CANNOT_RESTORE_SUPERSEDED: "A replaced (edited) transaction cannot be restored. Use the current row.",
       ALREADY_VOIDED: "This transaction is already voided.",
+      VOID_FAILED: "Could not void the transaction. Refresh and try again.",
+      RESTORE_FAILED: "Could not restore the transaction. Refresh and try again.",
       MERGE_CROSS_SPACE: "Merge stays inside one association.",
     };
   return table[code as keyof typeof table] ?? code;
@@ -1720,12 +1725,12 @@ export function WazenDashboard() {
   }, [router]);
 
   const scheduleSoftReload = useCallback(() => {
-    suppressLiveRefresh(3_000);
+    suppressLiveRefresh(5_000);
     if (softReloadTimer.current) clearTimeout(softReloadTimer.current);
     softReloadTimer.current = setTimeout(() => {
       softReloadTimer.current = null;
       void load(true);
-    }, 350);
+    }, 2_500);
   }, [load]);
 
   useEffect(() => () => {
@@ -1737,11 +1742,11 @@ export function WazenDashboard() {
     if (!data) return;
     const keys = Object.keys(patch).filter((key) => key !== "ok" && key !== "error" && key !== "revision" && key !== "notification");
     if (keys.length) setData({ ...data, ...patch }, { broadcast: false });
-    else suppressLiveRefresh(3_000);
+    else suppressLiveRefresh(5_000);
     const sync = options?.sync ?? (keys.length ? "soft" : "force");
     if (sync === "none") return;
     if (sync === "force") {
-      suppressLiveRefresh(3_000);
+      suppressLiveRefresh(5_000);
       void load(true);
       return;
     }
@@ -2105,7 +2110,7 @@ export function WazenDashboard() {
 
         <div className="page-content">
           {activeView === "overview" && (
-            <Overview data={mainData ?? data} locale={locale} totals={totals} onView={changeView} onAddWallet={openNewWallet} onTxnChanged={(next) => { acceptWrite(next); flash(locale === "ar" ? "تم تحديث العملية" : "Transaction updated"); }} />
+            <Overview data={mainData ?? data} locale={locale} totals={totals} onView={changeView} onAddWallet={openNewWallet} onTxnChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث العملية" : "Transaction updated"); }} />
           )}
           {viewSpaceType[activeView] && viewLocked && (
             <UpgradeGate
@@ -2171,12 +2176,12 @@ export function WazenDashboard() {
                 acceptWrite(result);
                 flash(archived ? (locale === "ar" ? "أُعيدت الجمعية من الأرشيف" : "Association restored") : (locale === "ar" ? "أُرشفت الجمعية" : "Association archived"));
               }).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "ARCHIVE_FAILED"));
-            }} onTripExpense={() => { setEditingExpenseId(""); setModal("tripExpense"); }} onEditExpense={(expenseId) => { setEditingExpenseId(expenseId); setModal("tripExpense"); }} onCircleOrder={() => { if (!planHasFeature(planFeatures, "draws")) { showUpgradeNotice("draws", locale === "ar" ? "ترتيب الأدوار" : "Turn order"); return; } setModal("circleOrder"); }} onClonePeriod={() => setModal("clonePeriod")} onReopenPeriod={(periodId) => { if (window.confirm(locale === "ar" ? "إعادة فتح الفترة للتعديل؟ ستُسجَّل باسمك كل عملية فتح أو تعديل لاحقة." : "Reopen this period for corrections? Every reopen and later edit will be logged under your name.")) void apiFetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "reopenAccountingPeriod", idempotencyKey: crypto.randomUUID(), spaceId: activeSpace.id, periodId }) }).then(async (response) => { const result = await response.json() as Partial<DashboardData> & { error?: string }; if (!response.ok) throw new Error(result.error ?? "REOPEN_FAILED"); acceptWrite(result); flash(locale === "ar" ? "أُعيد فتح الفترة. يمكنك التعديل ثم إغلاقها مجدداً." : "Period reopened. You can edit, then close it again."); }).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "REOPEN_FAILED")); }} onClosePeriod={() => { if (window.confirm(locale === "ar" ? "إغلاق الفترة؟ لن يُسمح بذلك إن بقي على الأعضاء اشتراك أو تسويات غير مسدّدة." : "Close the period? This is blocked until every member settles dues and pending shares.")) void apiFetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "closeAccountingPeriod", idempotencyKey: crypto.randomUUID(), spaceId: activeSpace.id }) }).then(async (response) => { const result = await response.json() as Partial<DashboardData> & { error?: string }; if (!response.ok) throw new Error(dashboardError(result.error ?? "CLOSE_FAILED", locale)); acceptWrite(result); flash(locale === "ar" ? "أُغلقت الفترة المحاسبية. الجمعية مستمرة حتى نهايتها." : "Accounting period closed. The association continues."); }).catch((error: unknown) => window.alert(error instanceof Error ? error.message : dashboardError("CLOSE_FAILED", locale))); }} onSettle={(settlementId) => void settleReimbursement(settlementId)} onCompleteTurn={(turnId) => void completeCircleTurn(turnId)} onOpenMember={(memberId, focus) => { setActiveMemberId(memberId); setMemberLedgerFocus(focus ?? "all"); setModal("memberDetail"); }} onTxnChanged={(next) => { acceptWrite(next); flash(locale === "ar" ? "تم تحديث العملية" : "Transaction updated"); }} />
+            }} onTripExpense={() => { setEditingExpenseId(""); setModal("tripExpense"); }} onEditExpense={(expenseId) => { setEditingExpenseId(expenseId); setModal("tripExpense"); }} onCircleOrder={() => { if (!planHasFeature(planFeatures, "draws")) { showUpgradeNotice("draws", locale === "ar" ? "ترتيب الأدوار" : "Turn order"); return; } setModal("circleOrder"); }} onClonePeriod={() => setModal("clonePeriod")} onReopenPeriod={(periodId) => { if (window.confirm(locale === "ar" ? "إعادة فتح الفترة للتعديل؟ ستُسجَّل باسمك كل عملية فتح أو تعديل لاحقة." : "Reopen this period for corrections? Every reopen and later edit will be logged under your name.")) void apiFetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "reopenAccountingPeriod", idempotencyKey: crypto.randomUUID(), spaceId: activeSpace.id, periodId }) }).then(async (response) => { const result = await response.json() as Partial<DashboardData> & { error?: string }; if (!response.ok) throw new Error(result.error ?? "REOPEN_FAILED"); acceptWrite(result); flash(locale === "ar" ? "أُعيد فتح الفترة. يمكنك التعديل ثم إغلاقها مجدداً." : "Period reopened. You can edit, then close it again."); }).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "REOPEN_FAILED")); }} onClosePeriod={() => { if (window.confirm(locale === "ar" ? "إغلاق الفترة؟ لن يُسمح بذلك إن بقي على الأعضاء اشتراك أو تسويات غير مسدّدة." : "Close the period? This is blocked until every member settles dues and pending shares.")) void apiFetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "closeAccountingPeriod", idempotencyKey: crypto.randomUUID(), spaceId: activeSpace.id }) }).then(async (response) => { const result = await response.json() as Partial<DashboardData> & { error?: string }; if (!response.ok) throw new Error(dashboardError(result.error ?? "CLOSE_FAILED", locale)); acceptWrite(result); flash(locale === "ar" ? "أُغلقت الفترة المحاسبية. الجمعية مستمرة حتى نهايتها." : "Accounting period closed. The association continues."); }).catch((error: unknown) => window.alert(error instanceof Error ? error.message : dashboardError("CLOSE_FAILED", locale))); }} onSettle={(settlementId) => void settleReimbursement(settlementId)} onCompleteTurn={(turnId) => void completeCircleTurn(turnId)} onOpenMember={(memberId, focus) => { setActiveMemberId(memberId); setMemberLedgerFocus(focus ?? "all"); setModal("memberDetail"); }} onTxnChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث العملية" : "Transaction updated"); }} />
           )}
           {activeView === "groups" && (viewLocked
             ? <UpgradeGate locale={locale} title={locale === "ar" ? "الأعضاء يستدعون ترقية الباقة" : "Members need a plan upgrade"} text={locale === "ar" ? "إدارة الأعضاء للجمعيات والمجموعات غير مضمّنة في باقتك الحالية." : "Member management for circles and groups is not included in your current plan."} />
             : <MembersView data={mainData ?? data} locale={locale} onInvite={() => setModal("invite")} onOpenPerson={(memberId, focus, editContact) => { setActiveMemberId(memberId); setMemberLedgerFocus(focus ?? "all"); setEditMemberOnOpen(Boolean(editContact)); setModal("memberProfile"); }} onSmartPay={(memberId) => { if (!planHasFeature(planFeatures, "smart_accountant")) { showUpgradeNotice("smart_accountant", locale === "ar" ? "المحاسب الذكي" : "Smart accountant"); return; } setActiveMemberId(memberId); setModal("smartPay"); }} onMerged={(message) => { flash(message); void load(true); }} />)}
-          {activeView === "transactions" && <TransactionsView data={mainData ?? data} locale={locale} onChanged={(next) => { acceptWrite(next); flash(locale === "ar" ? "تم تحديث العملية" : "Transaction updated"); }} />}
+          {activeView === "transactions" && <TransactionsView data={mainData ?? data} locale={locale} onChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث العملية" : "Transaction updated"); }} />}
           {activeView === "reports" && (viewLocked
             ? <UpgradeGate locale={locale} title={locale === "ar" ? "التقارير تستدعي ترقية الباقة" : "Reports need a plan upgrade"} text={locale === "ar" ? "التقارير التفصيلية والتصدير غير مضمّنة في باقتك. رقِّ الباقة لتفعيلها." : "Advanced reports and exports are not on your plan. Upgrade to unlock them."} />
             : <ReportsPanel data={mainData ?? data} locale={locale} totals={totals} />)}
@@ -2185,8 +2190,8 @@ export function WazenDashboard() {
       </main>
 
       {modal === "transaction" && (
-        <TransactionModal data={data} locale={locale} preferredSpaceId={activeSpace?.id} onClose={() => setModal(null)} onSaved={(next) => {
-          acceptWrite(next);
+        <TransactionModal data={data} locale={locale} preferredSpaceId={activeSpace?.id} onClose={() => setModal(null)} onSaved={(next, options) => {
+          acceptWrite(next, options);
           setModal(null);
           flash(locale === "ar" ? "تم تسجيل العملية وتحديث بيانات العضو" : "Transaction saved and member ledger updated");
         }} />
@@ -2211,7 +2216,7 @@ export function WazenDashboard() {
           flash(activeSpace.type === "personal" ? (locale === "ar" ? "تم حفظ ضبط المحفظة" : "Wallet setup saved") : (locale === "ar" ? "تم تحديث بيانات الجمعية" : "Association details updated"));
         }} />
       )}
-      {modal === "invite" && <InviteModal data={data} locale={locale} preferredSpaceId={activeSpace?.id} onClose={() => setModal(null)} onDone={(message) => { setModal(null); flash(message); void load(); }} onEditExisting={(memberId) => { setActiveMemberId(memberId); setMemberLedgerFocus("all"); setEditMemberOnOpen(true); setModal("memberProfile"); }} />}
+      {modal === "invite" && <InviteModal data={data} locale={locale} preferredSpaceId={activeSpace?.id} onClose={() => setModal(null)} onDone={(message, patch) => { setModal(null); flash(message); if (patch) acceptWrite(patch, { sync: "soft" }); else acceptWrite({}, { sync: "force" }); }} onEditExisting={(memberId) => { setActiveMemberId(memberId); setMemberLedgerFocus("all"); setEditMemberOnOpen(true); setModal("memberProfile"); }} />}
       {modal === "societyImport" && (
         <SocietyImportModal
           locale={locale}
@@ -2460,7 +2465,7 @@ function Sidebar({ locale, active, open, entitlements, memberSpaceTypes = [], ro
   );
 }
 
-function Overview({ data, locale, totals, onView, onAddWallet, onTxnChanged }: { data: DashboardData; locale: Locale; totals: { net: number; groups: number; personal: number; reserves: number; spend: number; income: number; remaining: number }; onView: (id: ViewId) => void; onAddWallet: () => void; onTxnChanged: (next: Partial<DashboardData>) => void }) {
+function Overview({ data, locale, totals, onView, onAddWallet, onTxnChanged }: { data: DashboardData; locale: Locale; totals: { net: number; groups: number; personal: number; reserves: number; spend: number; income: number; remaining: number }; onView: (id: ViewId) => void; onAddWallet: () => void; onTxnChanged: WritePatch }) {
   const t = copy[locale];
 
   return (
@@ -2633,10 +2638,23 @@ function patchAddedTripExpense(
   };
 }
 
+function patchMemberPaidDelta(data: DashboardData, transaction: Transaction, sign: 1 | -1): Member[] {
+  const memberId = transaction.member_id;
+  if (!memberId || !["contribution", "income"].includes(transaction.kind)) return data.members;
+  if (transaction.allocation === "personal_reserve") return data.members;
+  const amount = Number(transaction.amount_minor) || 0;
+  return data.members.map((member) => (
+    member.id === memberId
+      ? { ...member, paid_minor: Math.max(0, Number(member.paid_minor ?? 0) + sign * amount) }
+      : member
+  ));
+}
+
 function patchVoidTransaction(data: DashboardData, transaction: Transaction): Partial<DashboardData> {
   const delta = txnBalanceDelta(transaction.kind, transaction.allocation, Number(transaction.amount_minor));
   return {
     transactions: data.transactions.map((row) => (row.id === transaction.id ? { ...row, status: "voided" } : row)),
+    members: patchMemberPaidDelta(data, transaction, -1),
     spaces: data.spaces.map((space) => (
       space.id === transaction.space_id
         ? { ...space, balance_minor: Number(space.balance_minor) - delta }
@@ -2649,9 +2667,45 @@ function patchRestoreTransaction(data: DashboardData, transaction: Transaction):
   const delta = txnBalanceDelta(transaction.kind, transaction.allocation, Number(transaction.amount_minor));
   return {
     transactions: data.transactions.map((row) => (row.id === transaction.id ? { ...row, status: "approved" } : row)),
+    members: patchMemberPaidDelta(data, transaction, 1),
     spaces: data.spaces.map((space) => (
       space.id === transaction.space_id
         ? { ...space, balance_minor: Number(space.balance_minor) + delta }
+        : space
+    )),
+  };
+}
+
+function patchAddedMember(data: DashboardData, input: {
+  memberId: string;
+  spaceId: string;
+  displayName: string;
+  email?: string;
+  phone?: string;
+  role: string;
+  dueMinor: number;
+}): Partial<DashboardData> {
+  const createdAt = new Date().toISOString();
+  const member: Member = {
+    id: input.memberId,
+    space_id: input.spaceId,
+    display_name: input.displayName,
+    email: input.email || null,
+    phone: input.phone || null,
+    role: input.role,
+    status: "active",
+    due_minor: input.dueMinor,
+    paid_minor: 0,
+    extra_minor: 0,
+    addon_minor: 0,
+    avatar: "#0f766e",
+    joined_at: createdAt,
+  };
+  return {
+    members: [...data.members, member],
+    spaces: data.spaces.map((space) => (
+      space.id === input.spaceId
+        ? { ...space, goal_minor: Number(space.goal_minor ?? 0) + input.dueMinor }
         : space
     )),
   };
@@ -2713,7 +2767,7 @@ function matchesEntryNo(seq: number | null | undefined, query: string) {
   return Boolean(seq) && /^\d+$/.test(q) && Number(q) === Number(seq);
 }
 
-function RecentTransactions({ data, locale, onView, onChanged }: { data: DashboardData; locale: Locale; onView: () => void; onChanged: (next: Partial<DashboardData>) => void }) {
+function RecentTransactions({ data, locale, onView, onChanged }: { data: DashboardData; locale: Locale; onView: () => void; onChanged: WritePatch }) {
   const t = copy[locale];
   const [editing, setEditing] = useState<Transaction | null>(null);
   const [working, setWorking] = useState(false);
@@ -2724,11 +2778,17 @@ function RecentTransactions({ data, locale, onView, onChanged }: { data: Dashboa
     if (working) return;
     if (!window.confirm(locale === "ar" ? "إلغاء هذه العملية؟ تبقى في السجل بحالة ملغاة ويُعكس أثرها على الرصيد." : "Void this transaction? It stays in the ledger as voided and its balance effect is reversed.")) return;
     setWorking(true);
+    onChanged(patchVoidTransaction(data, transaction), { sync: "soft" });
     try {
       const response = await apiFetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "voidTransaction", idempotencyKey: crypto.randomUUID(), transactionId: transaction.id }) });
       const result = await response.json() as Partial<DashboardData> & { error?: string };
-      if (!response.ok) { window.alert(dashboardError(result.error ?? "VOID_FAILED", locale)); return; }
-      onChanged(patchVoidTransaction(data, transaction));
+      if (!response.ok) {
+        window.alert(dashboardError(result.error ?? "VOID_FAILED", locale));
+        onChanged({}, { sync: "force" });
+      }
+    } catch {
+      window.alert(dashboardError("VOID_FAILED", locale));
+      onChanged({}, { sync: "force" });
     } finally {
       setWorking(false);
     }
@@ -2737,11 +2797,17 @@ function RecentTransactions({ data, locale, onView, onChanged }: { data: Dashboa
     if (working) return;
     if (!window.confirm(locale === "ar" ? "استعادة هذه العملية؟ تُعاد معتمدة ويُطبَّق أثرها على الرصيد والمدفوع." : "Restore this transaction? It becomes posted again and its balance effect is reapplied.")) return;
     setWorking(true);
+    onChanged(patchRestoreTransaction(data, transaction), { sync: "soft" });
     try {
       const response = await apiFetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "restoreTransaction", idempotencyKey: crypto.randomUUID(), transactionId: transaction.id }) });
       const result = await response.json() as Partial<DashboardData> & { error?: string };
-      if (!response.ok) { window.alert(dashboardError(result.error ?? "RESTORE_FAILED", locale)); return; }
-      onChanged(patchRestoreTransaction(data, transaction));
+      if (!response.ok) {
+        window.alert(dashboardError(result.error ?? "RESTORE_FAILED", locale));
+        onChanged({}, { sync: "force" });
+      }
+    } catch {
+      window.alert(dashboardError("RESTORE_FAILED", locale));
+      onChanged({}, { sync: "force" });
     } finally {
       setWorking(false);
     }
@@ -2881,7 +2947,7 @@ function Obligations({ data, locale, onView }: { data: DashboardData; locale: Lo
   );
 }
 
-function SpaceDetail({ space, data, locale, onAdd, onInvite, onImportPack, onEditWallet, onArchiveWallet, onToggleArchived, showArchived, onAddWallet, addWalletLabel, canCreateWallet, onTripExpense, onEditExpense, onCircleOrder, onClonePeriod, onClosePeriod, onReopenPeriod, onSettle, onCompleteTurn, onTxnChanged, onOpenMember }: { space: Space; data: DashboardData; locale: Locale; onAdd: () => void; onInvite: () => void; onImportPack?: () => void; onEditWallet: () => void; onArchiveWallet: () => void; onToggleArchived?: () => void; showArchived?: boolean; onAddWallet?: () => void; addWalletLabel?: string; canCreateWallet?: boolean; onTripExpense: () => void; onEditExpense: (expenseId: string) => void; onCircleOrder: () => void; onClonePeriod: () => void; onClosePeriod: () => void; onReopenPeriod: (periodId: string) => void; onSettle: (settlementId: string) => void; onCompleteTurn: (turnId: string) => void; onTxnChanged: (next: Partial<DashboardData>) => void; onOpenMember: (memberId: string, focus?: MemberLedgerFocus) => void }) {
+function SpaceDetail({ space, data, locale, onAdd, onInvite, onImportPack, onEditWallet, onArchiveWallet, onToggleArchived, showArchived, onAddWallet, addWalletLabel, canCreateWallet, onTripExpense, onEditExpense, onCircleOrder, onClonePeriod, onClosePeriod, onReopenPeriod, onSettle, onCompleteTurn, onTxnChanged, onOpenMember }: { space: Space; data: DashboardData; locale: Locale; onAdd: () => void; onInvite: () => void; onImportPack?: () => void; onEditWallet: () => void; onArchiveWallet: () => void; onToggleArchived?: () => void; showArchived?: boolean; onAddWallet?: () => void; addWalletLabel?: string; canCreateWallet?: boolean; onTripExpense: () => void; onEditExpense: (expenseId: string) => void; onCircleOrder: () => void; onClonePeriod: () => void; onClosePeriod: () => void; onReopenPeriod: (periodId: string) => void; onSettle: (settlementId: string) => void; onCompleteTurn: (turnId: string) => void; onTxnChanged: WritePatch; onOpenMember: (memberId: string, focus?: MemberLedgerFocus) => void }) {
   const t = copy[locale];
   const members = data.members.filter((member) => member.space_id === space.id);
   const tripUsesFundCash = space.type === "trip" && (
@@ -3807,7 +3873,7 @@ function MembersTable({ members, locale, currency, data, spaceId, tripUsesFundCa
   );
 }
 
-function TransactionsView({ data, locale, onChanged }: { data: DashboardData; locale: Locale; onChanged: (next: Partial<DashboardData>) => void }) {
+function TransactionsView({ data, locale, onChanged }: { data: DashboardData; locale: Locale; onChanged: WritePatch }) {
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<Transaction | null>(null);
   const [working, setWorking] = useState(false);
@@ -3826,6 +3892,7 @@ function TransactionsView({ data, locale, onChanged }: { data: DashboardData; lo
   const voidTxn = async (transaction: Transaction) => {
     if (!window.confirm(locale === "ar" ? "إلغاء هذه العملية؟ تبقى في السجل بحالة ملغاة ويُعكس أثرها على الرصيد." : "Void this transaction? It stays in the ledger as voided and its balance effect is reversed.")) return;
     setWorking(true);
+    onChanged(patchVoidTransaction(data, transaction), { sync: "soft" });
     try {
       const response = await apiFetch("/api/dashboard", {
         method: "POST",
@@ -3834,9 +3901,9 @@ function TransactionsView({ data, locale, onChanged }: { data: DashboardData; lo
       });
       const result = await response.json() as Partial<DashboardData> & { error?: string };
       if (!response.ok) throw new Error(dashboardError(result.error ?? "VOID_FAILED", locale));
-      onChanged(patchVoidTransaction(data, transaction));
     } catch (caught) {
       window.alert(caught instanceof Error ? caught.message : "VOID_FAILED");
+      onChanged({}, { sync: "force" });
     } finally {
       setWorking(false);
     }
@@ -3844,6 +3911,7 @@ function TransactionsView({ data, locale, onChanged }: { data: DashboardData; lo
   const restoreTxn = async (transaction: Transaction) => {
     if (!window.confirm(locale === "ar" ? "استعادة هذه العملية؟ تُعاد معتمدة ويُطبَّق أثرها على الرصيد والمدفوع." : "Restore this transaction? It becomes posted again and its balance effect is reapplied.")) return;
     setWorking(true);
+    onChanged(patchRestoreTransaction(data, transaction), { sync: "soft" });
     try {
       const response = await apiFetch("/api/dashboard", {
         method: "POST",
@@ -3852,9 +3920,9 @@ function TransactionsView({ data, locale, onChanged }: { data: DashboardData; lo
       });
       const result = await response.json() as Partial<DashboardData> & { error?: string };
       if (!response.ok) throw new Error(dashboardError(result.error ?? "RESTORE_FAILED", locale));
-      onChanged(patchRestoreTransaction(data, transaction));
     } catch (caught) {
       window.alert(caught instanceof Error ? caught.message : "RESTORE_FAILED");
+      onChanged({}, { sync: "force" });
     } finally {
       setWorking(false);
     }
@@ -4410,7 +4478,7 @@ function InfoPanel({ icon, title, text, onClick, locked, locale = "ar" }: { icon
 }
 
 
-function SpaceTransactionsPanel({ space, data, locale, onAdd, onTxnChanged }: { space: Space; data: DashboardData; locale: Locale; onAdd: () => void; onTxnChanged: (next: Partial<DashboardData>) => void }) {
+function SpaceTransactionsPanel({ space, data, locale, onAdd, onTxnChanged }: { space: Space; data: DashboardData; locale: Locale; onAdd: () => void; onTxnChanged: WritePatch }) {
   const t = copy[locale];
   const [editing, setEditing] = useState<Transaction | null>(null);
   const [working, setWorking] = useState(false);
@@ -4426,6 +4494,7 @@ function SpaceTransactionsPanel({ space, data, locale, onAdd, onTxnChanged }: { 
   const voidTxn = async (transaction: Transaction) => {
     if (!window.confirm(locale === "ar" ? "إلغاء هذه العملية؟ تبقى في السجل بحالة ملغاة ويُعكس أثرها على الرصيد." : "Void this transaction? It stays in the ledger as voided and its balance effect is reversed.")) return;
     setWorking(true);
+    onTxnChanged(patchVoidTransaction(data, transaction), { sync: "soft" });
     try {
       const response = await apiFetch("/api/dashboard", {
         method: "POST",
@@ -4434,9 +4503,9 @@ function SpaceTransactionsPanel({ space, data, locale, onAdd, onTxnChanged }: { 
       });
       const result = await response.json() as Partial<DashboardData> & { error?: string };
       if (!response.ok) throw new Error(dashboardError(result.error ?? "VOID_FAILED", locale));
-      onTxnChanged(patchVoidTransaction(data, transaction));
     } catch (caught) {
       window.alert(caught instanceof Error ? caught.message : "VOID_FAILED");
+      onTxnChanged({}, { sync: "force" });
     } finally {
       setWorking(false);
     }
@@ -4444,6 +4513,7 @@ function SpaceTransactionsPanel({ space, data, locale, onAdd, onTxnChanged }: { 
   const restoreTxn = async (transaction: Transaction) => {
     if (!window.confirm(locale === "ar" ? "استعادة هذه العملية؟ تُعاد معتمدة ويُطبَّق أثرها على الرصيد والمدفوع." : "Restore this transaction? It becomes posted again and its balance effect is reapplied.")) return;
     setWorking(true);
+    onTxnChanged(patchRestoreTransaction(data, transaction), { sync: "soft" });
     try {
       const response = await apiFetch("/api/dashboard", {
         method: "POST",
@@ -4452,9 +4522,9 @@ function SpaceTransactionsPanel({ space, data, locale, onAdd, onTxnChanged }: { 
       });
       const result = await response.json() as Partial<DashboardData> & { error?: string };
       if (!response.ok) throw new Error(dashboardError(result.error ?? "RESTORE_FAILED", locale));
-      onTxnChanged(patchRestoreTransaction(data, transaction));
     } catch (caught) {
       window.alert(caught instanceof Error ? caught.message : "RESTORE_FAILED");
+      onTxnChanged({}, { sync: "force" });
     } finally {
       setWorking(false);
     }
@@ -4621,7 +4691,7 @@ function TransactionHistoryModal({ data, locale, transaction, onClose }: { data:
   </Modal>;
 }
 
-function TransactionModal({ data, locale, preferredSpaceId, onClose, onSaved }: { data: DashboardData; locale: Locale; preferredSpaceId?: string; onClose: () => void; onSaved: (next: Partial<DashboardData>) => void }) {
+function TransactionModal({ data, locale, preferredSpaceId, onClose, onSaved }: { data: DashboardData; locale: Locale; preferredSpaceId?: string; onClose: () => void; onSaved: WritePatch }) {
   const t = copy[locale];
   const initialSpace = preferredSpaceId && data.spaces.some((space) => space.id === preferredSpaceId)
     ? preferredSpaceId
@@ -4756,81 +4826,91 @@ function TransactionModal({ data, locale, preferredSpaceId, onClose, onSaved }: 
           };
         })()
         : null;
-      const response = await apiFetch("/api/dashboard", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(useGroupExpense
-          ? {
-              action: "addTripExpense",
-              idempotencyKey: crypto.randomUUID(),
+      const localPatch = space && useGroupExpense
+        ? (() => {
+          const amountMinor = parseMoneyToMinor(amount, space.currency);
+          const payer = members.find((row) => row.id === memberId);
+          return patchAddedTripExpense(data, {
+            spaceId,
+            description: description || (locale === "ar" ? "مصروف جماعي" : "Group expense"),
+            amountMinor,
+            paidFrom,
+            paidByMemberId: memberId || undefined,
+            paidByName: paidFrom === "common_fund"
+              ? (locale === "ar" ? "صندوق الجمعية" : "Association fund")
+              : (payer?.display_name ?? (locale === "ar" ? "عضو" : "Member")),
+            occurredAt: occurredAt ?? new Date().toISOString(),
+          });
+        })()
+        : space
+          ? (() => {
+            const amountMinor = parseMoneyToMinor(amount, space.currency);
+            return patchAddedTransaction(data, {
               spaceId,
-              paidFrom,
-              paidByMemberId: paidFrom === "member" || paidFrom === "split" ? memberId : undefined,
-              ...(paidFrom === "split" ? { fundAmount, memberAmount: memberPocketAmount } : {}),
-              ...(mixedExpense ?? { splitMemberIds: allIds }),
-              amount,
-              description: description || (locale === "ar" ? "مصروف جماعي" : "Group expense"),
-              occurredAt,
-            }
-          : useSmartSplit
-          ? {
-              action: "recordContributionPayment",
-              idempotencyKey: crypto.randomUUID(),
-              spaceId,
-              memberId,
-              amount,
-              description: description || undefined,
-              extraPolicy,
-              selectedIds: selectedInvoiceIds,
-              occurredAt,
-            }
-          : {
-              action: "addTransaction",
-              idempotencyKey: crypto.randomUUID(),
               kind,
-              spaceId,
-              amount,
-              description: description || (locale === "ar" ? "عملية مالية" : "Transaction"),
               allocation: kind === "contribution" ? "mandatory" : allocation,
-              memberId: memberId || undefined,
-              selectedIds: selectedInvoiceIds,
-              occurredAt,
-            }),
-      });
-      const result = await response.json() as Partial<DashboardData> & { error?: string };
-      if (!response.ok) throw new Error(dashboardError(result.error ?? "save failed", locale));
-      if (dashboardDataKeys(result).length) {
-        onSaved(result);
-      } else if (space && useGroupExpense) {
-        const amountMinor = parseMoneyToMinor(amount, space.currency);
-        const payer = members.find((row) => row.id === memberId);
-        onSaved(patchAddedTripExpense(data, {
-          spaceId,
-          description: description || (locale === "ar" ? "مصروف جماعي" : "Group expense"),
-          amountMinor,
-          paidFrom,
-          paidByMemberId: memberId || undefined,
-          paidByName: paidFrom === "common_fund"
-            ? (locale === "ar" ? "صندوق الجمعية" : "Association fund")
-            : (payer?.display_name ?? (locale === "ar" ? "عضو" : "Member")),
-          occurredAt: occurredAt ?? new Date().toISOString(),
-        }));
-      } else if (space) {
-        const amountMinor = parseMoneyToMinor(amount, space.currency);
-        onSaved(patchAddedTransaction(data, {
-          spaceId,
-          kind,
-          allocation: kind === "contribution" ? "mandatory" : allocation,
-          description: description || (locale === "ar" ? "عملية مالية" : "Transaction"),
-          amountMinor,
-          memberId: memberId || null,
-          occurredAt: occurredAt ?? new Date().toISOString(),
-        }));
-      } else {
-        onSaved(result);
+              description: description || (locale === "ar" ? "عملية مالية" : "Transaction"),
+              amountMinor,
+              memberId: memberId || null,
+              occurredAt: occurredAt ?? new Date().toISOString(),
+            });
+          })()
+          : null;
+      const appliedOptimistic = Boolean(localPatch);
+      if (localPatch) onSaved(localPatch, { sync: "soft" });
+      try {
+        const response = await apiFetch("/api/dashboard", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(useGroupExpense
+            ? {
+                action: "addTripExpense",
+                idempotencyKey: crypto.randomUUID(),
+                spaceId,
+                paidFrom,
+                paidByMemberId: paidFrom === "member" || paidFrom === "split" ? memberId : undefined,
+                ...(paidFrom === "split" ? { fundAmount, memberAmount: memberPocketAmount } : {}),
+                ...(mixedExpense ?? { splitMemberIds: allIds }),
+                amount,
+                description: description || (locale === "ar" ? "مصروف جماعي" : "Group expense"),
+                occurredAt,
+              }
+            : useSmartSplit
+            ? {
+                action: "recordContributionPayment",
+                idempotencyKey: crypto.randomUUID(),
+                spaceId,
+                memberId,
+                amount,
+                description: description || undefined,
+                extraPolicy,
+                selectedIds: selectedInvoiceIds,
+                occurredAt,
+              }
+            : {
+                action: "addTransaction",
+                idempotencyKey: crypto.randomUUID(),
+                kind,
+                spaceId,
+                amount,
+                description: description || (locale === "ar" ? "عملية مالية" : "Transaction"),
+                allocation: kind === "contribution" ? "mandatory" : allocation,
+                memberId: memberId || undefined,
+                selectedIds: selectedInvoiceIds,
+                occurredAt,
+              }),
+        });
+        const result = await response.json() as Partial<DashboardData> & { error?: string };
+        if (!response.ok) throw new Error(dashboardError(result.error ?? "save failed", locale));
+        if (dashboardDataKeys(result).length) onSaved(result, { sync: "soft" });
+        else if (!localPatch) onSaved(result, { sync: "force" });
+      } catch (postError) {
+        if (appliedOptimistic) onSaved({}, { sync: "force" });
+        throw postError;
       }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "SAVE_FAILED");
+      window.alert(caught instanceof Error ? caught.message : "SAVE_FAILED");
     } finally { setSaving(false); }
   };
   return <Modal title={t.add} wide={Boolean(isGroupMemberPayment) || expenseSplitMode === "mixed"} className="add-txn-modal" onClose={onClose}><form className="modal-form" onSubmit={submit}><div className="segmented-control">{["expense", "income", "contribution", "reimbursement"].map((item) => <button type="button" key={item} className={kind === item ? "active" : ""} onClick={() => setKind(item)}>{t[item as keyof typeof t] as string}</button>)}</div><label><span>{t.wallet}</span><select value={spaceId} onChange={(event) => { const next = event.target.value; setSpaceId(next); setMemberId(""); const meta = data.spaces.find((item) => item.id === next); if (meta && meta.type !== "personal") setKind("contribution"); }}>{data.spaces.map((item) => <option key={item.id} value={item.id}>{nameOf(item, locale)}</option>)}</select></label><div className="form-row"><label><span>{t.amount}</span><div className="money-input"><input required min="0.01" step="0.001" type="number" value={amount} onChange={(event) => onAmountChange(event.target.value)} placeholder="0.000" /><b className="money-currency"><OmrSymbol size={14} /></b></div></label>{kind !== "contribution" && kind !== "expense" && <label><span>{t.allocation}</span><select value={allocation} onChange={(event) => setAllocation(event.target.value)}><option value="general">{t.general}</option><option value="mandatory">{t.mandatory}</option><option value="personal_reserve">{t.personalReserve}</option></select></label>}{kind === "contribution" && <label><span>{locale === "ar" ? "سياسة الزيادة" : "Surplus policy"}</span><select value={extraPolicy} onChange={(event) => setExtraPolicy(event.target.value)}><option value="advance_credit">{locale === "ar" ? "مقدّم (افتراضي)" : "Advance (default)"}</option><option value="personal_reserve">{locale === "ar" ? "فائض شخصي محمي" : "Protected personal reserve"}</option><option value="voluntary_to_fund">{locale === "ar" ? "تطوع للصندوق" : "Voluntary to common fund"}</option></select></label>}{kind === "expense" && space && space.type !== "personal" && <label><span>{locale === "ar" ? "دُفع من" : "Paid from"}</span><select value={paidFrom} onChange={(event) => { const next = event.target.value as "common_fund" | "member" | "split"; if (next === "common_fund" && txnCover && txnCover.mode !== "fund") { if (txnCover.mode === "member") { setPaidFrom("member"); setMemberId(""); return; } setPaidFrom("split"); setFundAmount(currencyMajor(txnCover.fundMinor, space?.currency ?? "OMR").toFixed(3)); setMemberPocketAmount(currencyMajor(txnCover.memberMinor, space?.currency ?? "OMR").toFixed(3)); setMemberId(""); return; } setPaidFrom(next); if (next === "common_fund") setMemberId(""); }}><option value="common_fund" disabled={Boolean(txnCover && txnCover.mode !== "fund")}>{locale === "ar" ? "صندوق الجمعية" : "Association fund"}</option><option value="member">{locale === "ar" ? "حساب عضو" : "Member account"}</option><option value="split" disabled={txnFundCashMinor <= 0}>{locale === "ar" ? "صندوق وعضو" : "Fund and member"}</option></select></label>}{kind === "expense" && space && space.type !== "personal" && <FundCashCoverBanner locale={locale} currency={space.currency} fundCashMinor={txnFundCashMinor} cover={paidFrom === "member" && txnCover?.mode === "fund" ? { mode: "fund", fundMinor: txnBillMinor, memberMinor: 0 } : txnCover} />}{kind === "expense" && paidFrom === "split" && space && space.type !== "personal" && <div className="form-row"><label><span>{locale === "ar" ? "مبلغ الصندوق" : "Fund amount"}</span><div className="money-input"><input required type="text" inputMode="decimal" autoComplete="off" value={fundAmount} onChange={(event) => { const next = applyTypedFundShare({ typed: event.target.value, totalMinor: txnBillMinor, fundCashMinor: txnFundCashMinor, currency: space.currency }); if (!next) return; setFundAmount(next.fundAmount); if (next.memberAmount != null) setMemberPocketAmount(next.memberAmount); }} onBlur={() => { const next = finalizeTypedFundShare({ typed: fundAmount, totalMinor: txnBillMinor, fundCashMinor: txnFundCashMinor, currency: space.currency }); setFundAmount(next.fundAmount); if (next.memberAmount != null) setMemberPocketAmount(next.memberAmount); }} /><b className="money-currency"><OmrSymbol size={14} /></b></div></label><label><span>{locale === "ar" ? "مبلغ حساب العضو" : "Member amount"}</span><div className="money-input"><input required type="text" inputMode="decimal" autoComplete="off" value={memberPocketAmount} onChange={(event) => setMemberPocketAmount(event.target.value.replace(/[^\d.]/g, ""))} /><b className="money-currency"><OmrSymbol size={14} /></b></div></label></div>}</div>{members.length > 0 && !(kind === "expense" && paidFrom === "common_fund") && <label><span>{kind === "contribution" || (kind === "expense" && paidFrom === "member") ? (locale === "ar" ? "العضو (مطلوب)" : "Member (required)") : (locale === "ar" ? "العضو (اختياري — للدخل يخصم من المستحق)" : "Member (optional — income applies to dues)")}</span><select required={kind === "contribution" || (kind === "expense" && (paidFrom === "member" || paidFrom === "split"))} value={memberId} onChange={(event) => setMemberId(event.target.value)}><option value="">—</option>{members.map((member) => <option key={member.id} value={member.id}>{member.display_name}{member.due_minor > member.paid_minor ? (locale === "ar" ? ` · عليه ${currencyMajor(member.due_minor - member.paid_minor, space?.currency ?? "OMR").toFixed(3)}` : ` · owes ${currencyMajor(member.due_minor - member.paid_minor, space?.currency ?? "OMR").toFixed(3)}`) : (member.paid_minor > member.due_minor ? (locale === "ar" ? ` · له مقدّم` : ` · advance`) : "")}</option>)}</select></label>}{kind === "expense" && space && space.type !== "personal" && <GroupExpenseSplitFields includeAmount={false} amount={amount} onAmountChange={onAmountChange} splitMode={expenseSplitMode} onSplitMode={(mode) => { setExpenseSplitMode(mode); if (mode === "equal") { setSharedOnEveryone(""); setRemainderMemberIds([]); } }} sharedOnEveryone={sharedOnEveryone} onSharedOnEveryone={setSharedOnEveryone} remainderMemberIds={remainderMemberIds} onRemainderMemberIds={setRemainderMemberIds} members={members} locale={locale} currency={space.currency} paidFrom={paidFrom === "common_fund" ? "common_fund" : "member"} paidByMemberId={memberId} />}{isGroupMemberPayment && selectedMember && <RemainingInvoiceGrid months={invoiceMonths} selected={selectedInvoiceIds} locale={locale} currency={space?.currency ?? "OMR"} onSelectPeriod={onSelectInvoice} />}{isGroupMemberPayment && amountNumber > 0 && <div className="modal-note split-preview"><span>{locale === "ar" ? "القاعدة: خصم الفواتير الأقدم أولاً ثم أي زيادة كمقدّم" : "Rule: clear oldest invoices first; surplus becomes advance"}</span>{allocationPreview?.allocations.map((item) => <strong key={item.installmentId}>{item.periodKey}: {(item.amountMinor / 1000).toFixed(3)}</strong>)}<strong>{locale === "ar" ? `سداد مطالبة: ${previewMandatory.toFixed(3)}` : `Toward dues: ${previewMandatory.toFixed(3)}`}</strong><strong>{locale === "ar" ? `مقدّم: ${previewSurplus.toFixed(3)}` : `Advance: ${previewSurplus.toFixed(3)}`}</strong>{remainingMajor > 0 && <span>{locale === "ar" ? `المتبقي عليه قبل العملية: ${remainingMajor.toFixed(3)}` : `Outstanding before: ${remainingMajor.toFixed(3)}`}</span>}</div>}<label><span>{locale === "ar" ? "تاريخ العملية" : "Transaction date"}</span><DateField required value={occurredOn} onChange={setOccurredOn} /></label><label><span>{t.description}</span><input required={kind !== "contribution"} value={description} onChange={(event) => setDescription(event.target.value)} placeholder={locale === "ar" ? "مثال: مساهمة أغسطس" : "e.g. August contribution"} /></label>{error && <p className="modal-error">{error}</p>}<div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>{t.cancel}</button><button className="primary-button" disabled={saving || Boolean(kind === "expense" && space && space.type !== "personal" && (((paidFrom === "split" || paidFrom === "member") && !memberId) || (paidFrom === "common_fund" && txnCover && txnCover.mode !== "fund")))}>{saving ? t.saving : t.save}</button></div></form></Modal>;
@@ -4945,7 +5025,7 @@ function WalletModal({ data, locale, existing, defaultType = "trip", lockType = 
   return <Modal title={existing ? (locale === "ar" ? "ضبط المحفظة" : "Wallet setup") : t.newWallet} wide={Boolean(existing && (isPersonal || isGroup))} xl={Boolean(existing && isPersonal)} onClose={onClose}><form className={`modal-form${existing && isPersonal ? " wallet-setup-form" : ""}`} onSubmit={submit}><label><span>{t.walletName}</span><input required value={name} onChange={(event) => setName(event.target.value)} placeholder={locale === "ar" ? "مثال: سفرة الإخوة 2027" : "e.g. Siblings trip 2027"} /></label>{!lockType && !existing && <label><span>{t.walletType}</span><select value={type} onChange={(event) => setType(event.target.value)}>{Object.entries(typeLabels[locale]).map(([value, label]) => <option key={value} value={value} disabled={!planAllowsSpaceType(features, value)}>{label}{planAllowsSpaceType(features, value) ? "" : (locale === "ar" ? " — ترقية" : " — Upgrade")}</option>)}</select></label>}{isGroup && <div className="form-row"><label><span>{locale === "ar" ? "المساهمة الشهرية (اختياري)" : "Monthly contribution (optional)"}</span><div className="money-input"><input type="text" inputMode="decimal" autoComplete="off" value={monthlyContribution} onChange={(event) => setMonthlyContribution(event.target.value.replace(/[^\d.]/g, ""))} placeholder={locale === "ar" ? "اتركه فارغاً" : "Leave blank"} /><b className="money-currency"><OmrSymbol size={14} /></b></div></label><label><span>{locale === "ar" ? "مدة الخطة بالأشهر (اختياري)" : "Plan duration in months (optional)"}</span><input type="text" inputMode="numeric" autoComplete="off" value={durationMonths} onChange={(event) => setDurationMonths(event.target.value.replace(/[^\d]/g, "").slice(0, 3))} placeholder={locale === "ar" ? "اتركه فارغاً" : "Leave blank"} /></label></div>}<label><span>{locale === "ar" ? "تاريخ بداية الجمعية / المحفظة" : "Association / wallet start date"}</span><DateField required value={startsAt} onChange={setStartsAt} /></label>{isGroup && liveGoalMinor > 0 && <div className="modal-note split-preview"><span>{locale === "ar" ? "الهدف المالي للشخص = المساهمة × عدد الأشهر" : "Personal financial goal = contribution × months"}</span><strong>{formatMoney(Number.isFinite(liveGoalMinor) ? liveGoalMinor : 0, "OMR", locale)}</strong></div>}{isGroup && liveGoalMinor <= 0 && <p className="modal-note">{locale === "ar" ? "المساهمة الشهرية وعدد الأشهر اختياريان — يمكن فتح المحفظة بدونهما وإضافتهما لاحقاً من ضبط المحفظة." : "Monthly contribution and duration are optional — you can open the wallet without them and add them later from wallet setup."}</p>}{isGroup && <p className="modal-note">{locale === "ar" ? "عند استلام مبلغ من عضو: يُخصم أولاً من المطالبات المتراكمة عليه، وأي زيادة تُسجَّل مقدّماً (له)." : "When a member pays: outstanding dues are cleared first, and any surplus is booked as advance credit."}</p>}{error && <p className="modal-error">{error}</p>}<div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>{t.cancel}</button><button className="primary-button" disabled={saving}>{saving ? t.saving : (existing ? t.save : t.create)}</button></div></form>{existing && isGroup && <SpaceRolePermissionsPanel embedded spaceId={existing.id} locale={locale} rolePermissionsJson={existing.role_permissions_json} canManage={canManageRoles} onSaved={(nextJson) => { onLiveData?.({ spaces: data.spaces.map((item) => item.id === existing.id ? { ...item, role_permissions_json: nextJson } : item) }); }} />}{existing && isPersonal && <PersonalRulesSetup spaceId={existing.id} locale={locale} accounts={data.personalAccounts ?? []} rules={data.personalRules ?? []} onChanged={(next) => onLiveData?.(next as Partial<DashboardData>)} />}{existing && <div className="personal-reset-box wallet-danger-zone"><div><strong>{locale === "ar" ? "منطقة الخطر" : "Danger zone"}</strong><p>{isPersonal ? (locale === "ar" ? "تصفية البيانات تبقي اسم المحفظة وتحذف الحسابات والعمليات. الحذف يزيل المحفظة بالكامل." : "Wipe keeps the wallet name and deletes accounts and transactions. Delete removes the wallet entirely.") : (locale === "ar" ? "تصفية البيانات تبقي الأعضاء وخطة المساهمة واسم المحفظة. الحذف يزيل الجمعية بالكامل مع الأعضاء." : "Wipe keeps members, the contribution plan, and the wallet name. Delete removes the association and its members entirely.")}</p></div><div className="wallet-danger-actions"><button type="button" className="danger-button" disabled={resetting || deleting} onClick={() => void resetExisting()}><Trash2 size={14} />{resetting ? "…" : (locale === "ar" ? "تصفية وتصفير" : "Wipe & reset")}</button><button type="button" className="danger-button" disabled={resetting || deleting} onClick={() => void deleteExisting()}><Trash2 size={14} />{deleting ? "…" : (locale === "ar" ? "حذف المحفظة" : "Delete wallet")}</button></div></div>}</Modal>;
 }
 
-function InviteModal({ data, locale, preferredSpaceId, onClose, onDone, onEditExisting }: { data: DashboardData; locale: Locale; preferredSpaceId?: string; onClose: () => void; onDone: (message: string) => void; onEditExisting: (memberId: string) => void }) {
+function InviteModal({ data, locale, preferredSpaceId, onClose, onDone, onEditExisting }: { data: DashboardData; locale: Locale; preferredSpaceId?: string; onClose: () => void; onDone: (message: string, patch?: Partial<DashboardData>) => void; onEditExisting: (memberId: string) => void }) {
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [dialIso2, setDialIso2] = useState(DEFAULT_DIAL_ISO2);
@@ -5003,7 +5083,7 @@ function InviteModal({ data, locale, preferredSpaceId, onClose, onDone, onEditEx
             : {}),
         }),
       });
-      const result = await response.json() as { error?: string; inviteDelivery?: string | null; conflictName?: string; conflictMemberId?: string };
+      const result = await response.json() as { error?: string; inviteDelivery?: string | null; conflictName?: string; conflictMemberId?: string; memberId?: string };
       if (!response.ok) {
         if (isMemberContactTakenError(result.error)) {
           const field = memberContactTakenField(result.error) ?? "name";
@@ -5017,6 +5097,17 @@ function InviteModal({ data, locale, preferredSpaceId, onClose, onDone, onEditEx
       const emailed = Boolean(email.trim()) && (
         !recordOnly || Boolean(result.inviteDelivery && result.inviteDelivery !== "failed")
       );
+      const memberPatch = recordOnly && result.memberId
+        ? patchAddedMember(data, {
+          memberId: result.memberId,
+          spaceId,
+          displayName,
+          email: email.trim() || undefined,
+          phone: fullPhone || undefined,
+          role,
+          dueMinor: totalMinor,
+        })
+        : undefined;
       onDone(
         recordOnly
           ? (locale === "ar"
@@ -5027,6 +5118,7 @@ function InviteModal({ data, locale, preferredSpaceId, onClose, onDone, onEditEx
               ? `${displayName} added and an invite was emailed`
               : `${displayName} added — total ${formatMoney(totalMinor, "OMR", locale)}`))
           : (locale === "ar" ? `تم إرسال دعوة الانضمام إلى ${email}` : `Join invite sent to ${email}`),
+        memberPatch,
       );
     } catch (caught) {
       const code = caught instanceof Error ? caught.message : "Unable to create invitation";

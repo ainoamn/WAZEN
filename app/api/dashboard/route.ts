@@ -2272,7 +2272,7 @@ export async function POST(request: Request) {
             inviterUserId: user.id,
             inviterDisplayName: user.displayName,
             origin: appOrigin(request),
-            flush: true,
+            flush: false,
             via: "dashboard.addMember",
           });
           inviteDelivery = invite.delivery;
@@ -2704,7 +2704,7 @@ export async function POST(request: Request) {
             inviterUserId: user.id,
             inviterDisplayName: user.displayName,
             origin: appOrigin(request),
-            flush: true,
+            flush: false,
             via: "dashboard.updateMemberContact",
           });
         } catch { /* invite is best-effort when contact email is added */ }
@@ -2810,39 +2810,42 @@ export async function POST(request: Request) {
         await db.batch(statements);
         await reconcileMemberLedgers(db, [spaceId]);
         if (["household", "trip", "society", "group"].includes(space.type)) {
-          try {
-            const { queueSpaceMemberStatementEmails } = await import("../../../lib/member-statement-email");
-            await queueSpaceMemberStatementEmails({
+          void import("../../../lib/member-statement-email")
+            .then(({ queueSpaceMemberStatementEmails }) => queueSpaceMemberStatementEmails({
               db,
               request,
               spaceId,
               ownerUserId: space.owner_user_id,
               transaction: { description, amountMinor, occurredAt },
               locale: "ar",
-            });
-          } catch { /* statement email is best-effort */ }
+              flush: false,
+            }))
+            .catch(() => {});
         }
         if (memberId) {
-          try {
-            const memberRow = await db.prepare("SELECT id,space_id,display_name,email FROM members WHERE id=?").bind(memberId)
-              .first<{ id: string; space_id: string; display_name: string; email: string | null }>();
-            const spaceRow = await db.prepare("SELECT name_ar,name_en,currency FROM spaces WHERE id=?").bind(spaceId)
-              .first<{ name_ar: string; name_en: string; currency: string }>();
-            const txnRow = await db.prepare(
-              "SELECT id,description_ar,description_en,amount_minor,occurred_at FROM transactions WHERE member_id=? AND space_id=? AND kind='contribution' AND status<>'voided' ORDER BY created_at DESC LIMIT 1",
-            ).bind(memberId, spaceId).first<{ id: string; description_ar: string; description_en: string; amount_minor: number; occurred_at: string }>();
-            if (memberRow?.email && spaceRow && txnRow) {
-              const { queueMemberPaymentReceiptEmail } = await import("../../../lib/member-receipt-email");
-              await queueMemberPaymentReceiptEmail({
-                db,
-                request,
-                member: memberRow,
-                transaction: { ...txnRow, amount_minor: amountMinor, description_ar: description, description_en: description },
-                space: spaceRow,
-                locale: "ar",
-              });
-            }
-          } catch { /* receipt email is best-effort */ }
+          void (async () => {
+            try {
+              const memberRow = await db.prepare("SELECT id,space_id,display_name,email FROM members WHERE id=?").bind(memberId)
+                .first<{ id: string; space_id: string; display_name: string; email: string | null }>();
+              const spaceRow = await db.prepare("SELECT name_ar,name_en,currency FROM spaces WHERE id=?").bind(spaceId)
+                .first<{ name_ar: string; name_en: string; currency: string }>();
+              const txnRow = await db.prepare(
+                "SELECT id,description_ar,description_en,amount_minor,occurred_at FROM transactions WHERE member_id=? AND space_id=? AND kind='contribution' AND status<>'voided' ORDER BY created_at DESC LIMIT 1",
+              ).bind(memberId, spaceId).first<{ id: string; description_ar: string; description_en: string; amount_minor: number; occurred_at: string }>();
+              if (memberRow?.email && spaceRow && txnRow) {
+                const { queueMemberPaymentReceiptEmail } = await import("../../../lib/member-receipt-email");
+                await queueMemberPaymentReceiptEmail({
+                  db,
+                  request,
+                  member: memberRow,
+                  transaction: { ...txnRow, amount_minor: amountMinor, description_ar: description, description_en: description },
+                  space: spaceRow,
+                  locale: "ar",
+                  flush: false,
+                });
+              }
+            } catch { /* receipt email is best-effort */ }
+          })();
         }
       } else {
       const positiveKinds = ["income", "contribution"];
@@ -2887,17 +2890,18 @@ export async function POST(request: Request) {
       await db.batch(statements);
       await reconcileMemberLedgers(db, [spaceId]);
       if (["household", "trip", "society", "group"].includes(space.type)) {
-        try {
-          const { queueSpaceMemberStatementEmails } = await import("../../../lib/member-statement-email");
-          await queueSpaceMemberStatementEmails({
+        // Queue emails off the write path — never await SMTP / full ledger rebuild here.
+        void import("../../../lib/member-statement-email")
+          .then(({ queueSpaceMemberStatementEmails }) => queueSpaceMemberStatementEmails({
             db,
             request,
             spaceId,
             ownerUserId: space.owner_user_id,
             transaction: { description, amountMinor, occurredAt },
             locale: "ar",
-          });
-        } catch { /* statement email is best-effort */ }
+            flush: false,
+          }))
+          .catch(() => {});
       }
       }
     } else if (action === "voidTransaction") {
@@ -3325,9 +3329,8 @@ export async function POST(request: Request) {
       await db.batch(statements);
       await rebuildSpaceTripSettlements(db, parsed.data.spaceId, user.id);
       await rebuildSpaceBalance(db, [parsed.data.spaceId]);
-      try {
-        const { queueSpaceMemberStatementEmails } = await import("../../../lib/member-statement-email");
-        await queueSpaceMemberStatementEmails({
+      void import("../../../lib/member-statement-email")
+        .then(({ queueSpaceMemberStatementEmails }) => queueSpaceMemberStatementEmails({
           db,
           request,
           spaceId: parsed.data.spaceId,
@@ -3338,8 +3341,9 @@ export async function POST(request: Request) {
             occurredAt,
           },
           locale: "ar",
-        });
-      } catch { /* statement email is best-effort */ }
+          flush: false,
+        }))
+        .catch(() => {});
     } else if (action === "voidTripExpense") {
       const parsed = z.object({ expenseId: z.string().min(1).max(120) }).safeParse(payload);
       if (!parsed.success) throw new ApiError(400, "INVALID_TRIP_EXPENSE");
