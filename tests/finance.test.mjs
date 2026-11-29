@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyCreditToDebits, applySettledTransfers, buildCircleOrder, composeExpenseShares, composeSharedRemainder, coverBillFromFundCash, extraAddonMinorFromTransactions, fundChargeFits, inferSharedRemainder, isPeerSettlementTransfer, memberCashCreditMinor, memberDisplayCreditMinor, memberTripPaidMinor, memberTripPocketMinor, minimizeSettlements, netTripMemberBalances, pendingSettlementsWithCredit, netMemberClaim, resolveExpenseSplitMembers, splitContributionPayment, splitEvenly, takeShareSlice, tripPostedSpendMinor, validateJournal } from "../lib/finance.ts";
+import { applyCreditToDebits, applySettledTransfers, buildCircleOrder, composeExpenseShares, composeSharedRemainder, coverBillFromFundCash, extraAddonMinorFromTransactions, fundChargeFits, inferSharedRemainder, isPeerSettlementTransfer, memberCashCreditMinor, memberDisplayCreditMinor, memberTripPaidMinor, memberTripPocketMinor, minimizeSettlements, netTripMemberBalances, pendingSettlementsWithCredit, netMemberClaim, resolveExpenseSplitMembers, spacePostedSpendMinor, splitContributionPayment, splitEvenly, takeShareSlice, tripPostedSpendMinor, validateJournal } from "../lib/finance.ts";
 import { planExpenseSplits, planPayerSplit } from "../lib/expense-split.ts";
 import { coveringPeriod, isPeriodLocked } from "../lib/accounting-periods.ts";
 import { bankCustodySplit } from "../lib/wallet-links.ts";
@@ -386,6 +386,31 @@ test("trip pocket spend is the bills a member paid, not settlement extras", () =
   assert.equal(memberTripPocketMinor("ali", "trip1", expenses), 17_000);
   assert.equal(memberTripPocketMinor("harith", "trip1", expenses), 50_400);
   assert.equal(tripPostedSpendMinor("trip1", expenses), 72_400);
+});
+
+test("society spend includes pocket reimbursements / trip bills, not only fund expense kind", () => {
+  const tripExpenses = [
+    { space_id: "soc1", amount_minor: 134_640, status: "posted" },
+    { space_id: "soc1", amount_minor: 84_000, status: "posted" },
+    { space_id: "soc1", amount_minor: 10_000, status: "voided" },
+  ];
+  assert.equal(spacePostedSpendMinor({
+    spaceType: "society",
+    spaceId: "soc1",
+    postedExpenseMinor: 0,
+    tripExpenses,
+  }), 218_640);
+  assert.equal(spacePostedSpendMinor({
+    spaceType: "society",
+    spaceId: "soc1",
+    postedExpenseMinor: 50_000,
+    transactions: [
+      { space_id: "soc1", kind: "expense", amount_minor: 20_000, status: "approved" },
+      { space_id: "soc1", kind: "reimbursement", amount_minor: 30_000, status: "approved" },
+      { space_id: "soc1", kind: "contribution", amount_minor: 10_000, status: "approved" },
+    ],
+    tripExpenses: [],
+  }), 50_000);
 });
 
 test("trip paid column falls back to settled transfers when splits are missing", () => {

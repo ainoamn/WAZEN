@@ -41,7 +41,7 @@ import { allocateOldestFirst, periodKeyFromDate, remainingInstallmentMinor, sele
 import { formatMoneyMinor, currencyScale, parseMoneyToMinor, parseNonNegativeMoneyToMinor, applyTypedFundShare, finalizeTypedFundShare } from "../lib/money";
 import { isFundId, tripHasBillActivity, tripMemberPosition } from "../lib/trip-net";
 import { filterTripExpenses, type TripExpenseSort } from "../lib/trip-expense-filter";
-import { composeSharedRemainder, coverBillFromFundCash, inferSharedRemainder, isFundPaidExpense, isPeerSettlementTransfer, memberDisplayCreditMinor, memberExtraCreditMinor, memberFundPoolNet, memberTripPaidMinor, memberTripPocketMinor, netMemberClaim, pendingSettlementsWithCredit, splitEvenly, tripPostedSpendMinor, tripWalletUsesFundCash } from "../lib/finance";
+import { composeSharedRemainder, coverBillFromFundCash, inferSharedRemainder, isFundPaidExpense, isPeerSettlementTransfer, memberDisplayCreditMinor, memberExtraCreditMinor, memberFundPoolNet, memberTripPaidMinor, memberTripPocketMinor, netMemberClaim, pendingSettlementsWithCredit, spacePostedSpendMinor, splitEvenly, tripPostedSpendMinor, tripWalletUsesFundCash } from "../lib/finance";
 import { memberRemainingSettlementOwe } from "../lib/settlement-posting";
 import { canConfirmSettlement, settlementConfirmLabel } from "../lib/settlement-pay-instructions";
 import { dashboardNavLocked, formatQuota, planAllowsSpaceType, planHasFeature, PLAN_FEATURE_CATALOG, quotaRemaining, quotaWarningCopy, upgradeNoticeFor, canPrintSpaceArtifacts } from "../lib/plan-features";
@@ -563,12 +563,22 @@ function spaceLedger(space: Space, data: DashboardData) {
   const income = typeof space.posted_income_minor === "number"
     ? space.posted_income_minor
     : rows.filter((row) => ["income", "contribution"].includes(row.kind)).reduce((sum, row) => sum + row.amount_minor, 0);
-  const spend = space.type === "trip"
-    ? tripPostedSpendMinor(space.id, data.tripExpenses)
-    : (typeof space.posted_expense_minor === "number"
-      ? space.posted_expense_minor
-      : rows.filter((row) => row.kind === "expense").reduce((sum, row) => sum + row.amount_minor, 0));
-  return { income, spend, remaining: space.type === "trip" ? space.balance_minor : income - spend };
+  const spend = spacePostedSpendMinor({
+    spaceType: space.type,
+    spaceId: space.id,
+    postedExpenseMinor: space.posted_expense_minor,
+    transactions: rows,
+    tripExpenses: data.tripExpenses,
+  });
+  const holdingsMinor = (data.spaceHoldings ?? [])
+    .filter((row) => row.space_id === space.id && (row.status ?? "active") === "active")
+    .reduce((sum, row) => sum + Number(row.amount_minor || 0), 0);
+  const remaining = space.type === "trip"
+    ? space.balance_minor
+    : ["society", "group"].includes(space.type)
+      ? space.balance_minor + holdingsMinor
+      : income - spend;
+  return { income, spend, remaining };
 }
 
 function isLiveTransaction(transaction: { status?: string }) {
@@ -1867,8 +1877,13 @@ export function WazenDashboard() {
     const personal = spaces.filter((item) => item.type === "personal").reduce((sum, item) => sum + item.balance_minor, 0);
     const reserves = members.reduce((sum, member) => sum + member.extra_minor, 0);
     const liveRows = transactions.filter((item) => isLiveTransaction(item) && !isPeerSettlementTransfer(item));
-    const spend = liveRows.filter((item) => item.kind === "expense").reduce((sum, item) => sum + item.amount_minor, 0)
-      + spaces.filter((space) => space.type === "trip").reduce((sum, space) => sum + tripPostedSpendMinor(space.id, data.tripExpenses ?? []), 0);
+    const spend = spaces.reduce((sum, space) => sum + spacePostedSpendMinor({
+      spaceType: space.type,
+      spaceId: space.id,
+      postedExpenseMinor: space.posted_expense_minor,
+      transactions: liveRows,
+      tripExpenses: data.tripExpenses ?? [],
+    }), 0);
     const income = liveRows.filter((item) => ["income", "contribution"].includes(item.kind)).reduce((sum, item) => sum + item.amount_minor, 0);
     return { net, groups, personal, reserves, spend, income, remaining: income - spend };
   }, [mainData]);
@@ -2862,15 +2877,21 @@ function SpaceDetail({ space, data, locale, onAdd, onInvite, onImportPack, onEdi
   const liveTransactions = transactions.filter((txn) => isLiveTransaction(txn) && !isPeerSettlementTransfer(txn));
   const holdingsActive = (data.spaceHoldings ?? []).filter((row) => row.space_id === space.id && (row.status ?? "active") === "active");
   const holdingsMinor = holdingsActive.reduce((sum, row) => sum + Number(row.amount_minor || 0), 0);
-  const spentTotal = space.type === "trip"
-    ? tripPostedSpendMinor(space.id, data.tripExpenses)
-    : (typeof space.posted_expense_minor === "number"
-      ? space.posted_expense_minor
-      : liveTransactions.filter((txn) => txn.kind === "expense").reduce((sum, txn) => sum + txn.amount_minor, 0));
+  const spentTotal = spacePostedSpendMinor({
+    spaceType: space.type,
+    spaceId: space.id,
+    postedExpenseMinor: space.posted_expense_minor,
+    transactions: liveTransactions,
+    tripExpenses: data.tripExpenses,
+  });
   const incomeTotal = typeof space.posted_income_minor === "number"
     ? space.posted_income_minor
     : liveTransactions.filter((txn) => ["income", "contribution"].includes(txn.kind)).reduce((sum, txn) => sum + txn.amount_minor, 0);
-  const remainingTotal = space.type === "trip" ? space.balance_minor : incomeTotal - spentTotal;
+  const remainingTotal = space.type === "trip"
+    ? space.balance_minor
+    : ["society", "group"].includes(space.type)
+      ? space.balance_minor + holdingsMinor
+      : incomeTotal - spentTotal;
   const nextHoldingMaturity = holdingsActive
     .filter((row) => row.matures_at)
     .slice()
@@ -2984,10 +3005,14 @@ function SpaceDetail({ space, data, locale, onAdd, onInvite, onImportPack, onEdi
     <FoldWrap id={`${space.id}:stats`} title={locale === "ar" ? "ملخص المحفظة" : "Wallet summary"} label={locale === "ar" ? "طي الملخص" : "Fold summary"}>
     <section className="stat-grid compact">
       <StatCard icon={<TrendingUp />} label={locale === "ar" ? "إجمالي الدخل" : "Total income"} value={formatMoney(incomeTotal, space.currency, locale)} accent="green" note={space.type === "trip" ? (locale === "ar" ? "مساهمات الصندوق فقط — التحويلات بين الأعضاء ليست دخلاً" : "fund contributions only — peer transfers are not income") : (locale === "ar" ? "مبالغ أخرى + مساهمات معتمدة (كل السجل)" : "opening + posted contributions (full ledger)")} />
-      <StatCard icon={<TrendingDown />} label={locale === "ar" ? "إجمالي المصروف" : "Total spend"} value={formatMoney(spentTotal, space.currency, locale)} accent="rose" note={space.type === "trip" ? (locale === "ar" ? "فواتير الرحلة من الجيب أو الصندوق" : "trip bills from pocket or fund") : (locale === "ar" ? "مصروفات فقط — الودائع ليست مصروفاً" : "expenses only — deposits are not spend")} />
-      <StatCard icon={<CircleDollarSign />} label={locale === "ar" ? "المتبقي في هذه المحفظة" : "Remaining in this wallet"} value={formatMoney(remainingTotal, space.currency, locale)} accent="navy" note={space.type === "trip" ? (locale === "ar" ? "نقد الصندوق فقط — مصروف الجيب خارج الرصيد" : "fund cash only — pocket spend stays off the balance") : (["society", "group"].includes(space.type)
-        ? (locale === "ar" ? `نقد ${formatMoney(space.balance_minor, space.currency, locale)} + ودائع ${formatMoney(holdingsMinor, space.currency, locale)}` : `cash ${formatMoney(space.balance_minor, space.currency, locale)} + holdings ${formatMoney(holdingsMinor, space.currency, locale)}`)
-        : (locale === "ar" ? "دخل هذه المحفظة − صرفها" : "this wallet’s income − spend"))} negative={remainingTotal < 0} positive={remainingTotal > 0} />
+      <StatCard icon={<TrendingDown />} label={locale === "ar" ? "إجمالي المصروف" : "Total spend"} value={formatMoney(spentTotal, space.currency, locale)} accent="rose" note={space.type === "trip" || ((data.tripExpenses ?? []).some((row) => row.space_id === space.id) && spentTotal > 0)
+        ? (locale === "ar" ? "فواتير المجموعة من الجيب أو الصندوق" : "group bills from pocket or fund")
+        : (locale === "ar" ? "مصروفات فقط — الودائع ليست مصروفاً" : "expenses only — deposits are not spend")} />
+      <StatCard icon={<CircleDollarSign />} label={locale === "ar" ? "المتبقي في هذه المحفظة" : "Remaining in this wallet"} value={formatMoney(remainingTotal, space.currency, locale)} accent="navy" note={space.type === "trip"
+        ? (locale === "ar" ? "نقد الصندوق فقط — مصروف الجيب خارج الرصيد" : "fund cash only — pocket spend stays off the balance")
+        : (["society", "group"].includes(space.type)
+          ? (locale === "ar" ? `نقد ${formatMoney(space.balance_minor, space.currency, locale)} + ودائع ${formatMoney(holdingsMinor, space.currency, locale)} · مصروف الجيب خارج النقد` : `cash ${formatMoney(space.balance_minor, space.currency, locale)} + holdings ${formatMoney(holdingsMinor, space.currency, locale)} · pocket bills stay off cash`)
+          : (locale === "ar" ? "دخل هذه المحفظة − صرفها" : "this wallet’s income − spend"))} negative={remainingTotal < 0} positive={remainingTotal > 0} />
       <StatCard icon={<WalletCards />} label={locale === "ar" ? "الرصيد المتاح" : "Available"} value={formatMoney(space.balance_minor, space.currency, locale)} accent="amber" note={locale === "ar" ? "نقد هذه المحفظة فقط (بدون الودائع)" : "this wallet’s cash only (excludes deposits)"} negative={space.balance_minor < 0} />
     </section>
     </FoldWrap>

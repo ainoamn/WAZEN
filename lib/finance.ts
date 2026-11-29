@@ -483,6 +483,31 @@ export function tripPostedSpendMinor(
   }, 0);
 }
 
+/**
+ * Operational spend for dashboard cards.
+ * Trip / society / group outings: prefer trip_expenses (fund + pocket bills).
+ * Otherwise: approved expense + reimbursement (pocket-paid bills), never deposits/transfers.
+ */
+export function spacePostedSpendMinor(input: {
+  spaceType: string;
+  spaceId: string;
+  postedExpenseMinor?: number | null;
+  transactions?: Array<{ space_id?: string; kind?: string; amount_minor?: unknown; status?: string | null }>;
+  tripExpenses?: Array<{ space_id?: string; amount_minor?: unknown; status?: string | null }>;
+}) {
+  const tripSpend = tripPostedSpendMinor(input.spaceId, input.tripExpenses ?? []);
+  if (input.spaceType === "trip" || (["society", "group"].includes(input.spaceType) && tripSpend > 0)) {
+    return tripSpend;
+  }
+  if (typeof input.postedExpenseMinor === "number") return Math.max(0, input.postedExpenseMinor);
+  return (input.transactions ?? []).reduce((sum, row) => {
+    if (row.space_id && row.space_id !== input.spaceId) return sum;
+    if ((row.status ?? "approved") !== "approved") return sum;
+    if (row.kind !== "expense" && row.kind !== "reimbursement") return sum;
+    return sum + asMinor(row.amount_minor);
+  }, 0);
+}
+
 /** Settled peer transfers this member paid to other members — not fund contributions and not pocket bills. */
 export function memberTripSettlementPaidMinor(
   memberId: string,

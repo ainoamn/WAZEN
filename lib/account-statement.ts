@@ -293,7 +293,7 @@ export function buildAccountStatementModel(input: {
   const totalIn = lines.reduce((sum, line) => sum + line.depositMinor, 0);
   const totalOut = lines.reduce((sum, line) => sum + line.withdrawMinor, 0);
   const expenseMinor = rows
-    .filter((txn) => isLive(txn) && txn.kind === "expense")
+    .filter((txn) => isLive(txn) && (txn.kind === "expense" || txn.kind === "reimbursement"))
     .reduce((sum, txn) => sum + (Number(txn.amount_minor) || 0), 0);
   const holdings = (input.holdings ?? []).filter((row) => spaceIds.has(row.space_id) && (row.status ?? "active") === "active");
   const holdingsMinor = holdings.reduce((sum, row) => sum + Number(row.amount_minor || 0), 0);

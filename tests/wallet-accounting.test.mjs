@@ -9,6 +9,7 @@ import {
   minimizeSettlements,
   netMemberClaim,
   netTripMemberBalances,
+  spacePostedSpendMinor,
   splitEvenly,
   tripPostedSpendMinor,
 } from "../lib/finance.ts";
@@ -38,6 +39,31 @@ function bandarExpenses() {
   })));
   return { bills, splits };
 }
+
+test("society outing spend uses trip bills / reimbursements, cash stays separate", () => {
+  const tripExpenses = [
+    { space_id: "talat", amount_minor: 134_640, status: "posted" },
+    { space_id: "talat", amount_minor: 84_000, status: "posted" },
+    { space_id: "talat", amount_minor: 131_200, status: "posted" },
+    { space_id: "talat", amount_minor: 10_000, status: "voided" },
+  ];
+  assert.equal(spacePostedSpendMinor({
+    spaceType: "society",
+    spaceId: "talat",
+    postedExpenseMinor: 0,
+    tripExpenses,
+  }), 349_840);
+  assert.equal(spacePostedSpendMinor({
+    spaceType: "society",
+    spaceId: "talat",
+    postedExpenseMinor: 50_000,
+    tripExpenses: [],
+    transactions: [
+      { space_id: "talat", kind: "expense", amount_minor: 20_000, status: "approved" },
+      { space_id: "talat", kind: "reimbursement", amount_minor: 30_000, status: "approved" },
+    ],
+  }), 50_000);
+});
 
 test("society: unpaid goal is a debt; fund shares net against paid", () => {
   const leftover = memberFundPoolNet(200_000, 40_000);

@@ -881,7 +881,7 @@ async function loadDashboard(db: D1Database, userId: string, options?: { refresh
     db.prepare(`SELECT * FROM transactions WHERE space_id IN (${placeholders}) ORDER BY occurred_at DESC LIMIT 800`).bind(...ids).all<TransactionRow>(),
     db.prepare(`SELECT space_id,
         COALESCE(SUM(CASE WHEN status='approved' AND kind IN ('income','contribution') THEN amount_minor ELSE 0 END), 0) AS posted_income_minor,
-        COALESCE(SUM(CASE WHEN status='approved' AND kind='expense' THEN amount_minor ELSE 0 END), 0) AS posted_expense_minor
+        COALESCE(SUM(CASE WHEN status='approved' AND kind IN ('expense','reimbursement') THEN amount_minor ELSE 0 END), 0) AS posted_expense_minor
       FROM transactions WHERE space_id IN (${placeholders}) GROUP BY space_id`).bind(...ids).all<{ space_id: string; posted_income_minor: number; posted_expense_minor: number }>(),
     db.prepare(`SELECT * FROM contribution_plans WHERE space_id IN (${placeholders})`).bind(...ids).all(),
     db.prepare(`SELECT ct.*,m.display_name FROM circle_turns ct JOIN members m ON m.id=ct.member_id
@@ -4002,7 +4002,8 @@ export async function POST(request: Request) {
       const currency = space.currency || "OMR";
       const txnCount = await db.prepare("SELECT COUNT(*) AS count FROM transactions WHERE space_id=?").bind(space.id).first<{ count: number }>();
       const expenseRow = await db.prepare(
-        "SELECT COALESCE(SUM(amount_minor),0) AS total FROM transactions WHERE space_id=? AND status='approved' AND kind='expense'",
+        `SELECT COALESCE(SUM(amount_minor),0) AS total FROM transactions
+         WHERE space_id=? AND status='approved' AND kind IN ('expense','reimbursement')`,
       ).bind(space.id).first<{ total: number }>();
       const holdingsRow = await db.prepare(
         "SELECT COALESCE(SUM(amount_minor),0) AS total FROM space_holdings WHERE space_id=? AND status='active'",
