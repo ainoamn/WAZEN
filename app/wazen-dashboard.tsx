@@ -4518,20 +4518,24 @@ function TransactionsView({ data, locale, onChanged }: { data: DashboardData; lo
           const positive = ["income", "contribution"].includes(transaction.kind);
           const amount = positive ? transaction.amount_minor : -Math.abs(transaction.amount_minor);
           return (
-            <div key={transaction.id} className={`fb-ledger-row is-${transaction.kind}${isLiveTransaction(transaction) ? "" : " is-inactive"}`}>
-              <div className="fb-ledger-copy">
-                {(() => {
-                  const category = fbCategoryForName(transactionName(transaction, locale));
-                  const Icon = category?.icon ?? ReceiptText;
-                  return <i className="fb-cat-icon" style={{ background: category?.color ?? "#9e9e9e" }}><Icon size={15} /></i>;
-                })()}
-                <div>
+            <div key={transaction.id} className={`fb-txn is-${transaction.kind}${isLiveTransaction(transaction) ? "" : " is-inactive"}`}>
+              <span className="fb-txn-band" />
+              {(() => {
+                const category = fbCategoryForName(transactionName(transaction, locale));
+                const Icon = category?.icon ?? ReceiptText;
+                return <i className="fb-cat-icon" style={{ background: category?.color ?? "#9e9e9e" }}><Icon size={16} /></i>;
+              })()}
+              <div className="fb-txn-main">
+                <div className="fb-txn-line">
                   <strong>{transactionName(transaction, locale)}</strong>
-                  <small>{space ? nameOf(space, locale) : "—"} · {new Date(transaction.occurred_at).toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB")}</small>
+                  <b className={positive ? "amount-positive" : "amount-negative"}>{formatMoney(amount, space?.currency ?? currency, locale)}</b>
+                </div>
+                <div className="fb-txn-line">
+                  <small>{space ? nameOf(space, locale) : "—"}</small>
+                  <small>{new Date(transaction.occurred_at).toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB")}</small>
                 </div>
               </div>
-              <b className={positive ? "amount-positive" : "amount-negative"}>{formatMoney(amount, space?.currency ?? currency, locale)}</b>
-              <button type="button" className="fb-ledger-more" aria-label={locale === "ar" ? "خيارات" : "More"} onClick={() => setMenuId((current) => current === transaction.id ? null : transaction.id)}><MoreVertical size={16} /></button>
+              <button type="button" className="fb-ledger-more" aria-label={locale === "ar" ? "خيارات" : "More"} onClick={() => setMenuId((current) => current === transaction.id ? null : transaction.id)}><MoreVertical size={18} /></button>
               {menuId === transaction.id ? (
                 <div className="fb-ledger-menu">
                   <button type="button" onClick={() => { setEditing(transaction); setMenuId(null); }}>{locale === "ar" ? "تعديل" : "Edit"}</button>
@@ -5441,6 +5445,11 @@ function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose
   const [pickerFor, setPickerFor] = useState<string | null>(null);
   const [categoryQuery, setCategoryQuery] = useState("");
   const [occurredTime, setOccurredTime] = useState(() => new Date().toTimeString().slice(0, 5));
+  const [scheduled, setScheduled] = useState(false);
+  const [repeatEvery, setRepeatEvery] = useState("1");
+  const [repeatType, setRepeatType] = useState<"monthly" | "once">("monthly");
+  const [repeatCount, setRepeatCount] = useState("");
+  const [isSubscription, setIsSubscription] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [allocation, setAllocation] = useState("mandatory");
   const [memberId, setMemberId] = useState("");
@@ -5542,6 +5551,8 @@ function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose
     setError("");
     setOccurredOn(todayDateInput());
     setOccurredTime(new Date().toTimeString().slice(0, 5));
+    setScheduled(false);
+    setIsSubscription(false);
   };
   const categoryKind = kind === "expense" || kind === "reimbursement" ? "expense" : "income";
   const categoryChoices = FB_CATEGORIES.filter((item) => item.kind === categoryKind && (`${item.ar} ${item.en}`).includes(categoryQuery.trim()));
@@ -5625,8 +5636,9 @@ function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose
             });
           })()
           : null;
-      const appliedOptimistic = Boolean(localPatch);
-      if (localPatch) onSaved(localPatch, { sync: "soft", keepOpen });
+      const scheduleRule = scheduled && space?.type === "personal";
+      const appliedOptimistic = Boolean(localPatch) && !scheduleRule;
+      if (localPatch && !scheduleRule) onSaved(localPatch, { sync: "soft", keepOpen });
       try {
         const response = await apiFetch("/api/dashboard", {
           method: "POST",
@@ -5655,6 +5667,21 @@ function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose
                 extraPolicy,
                 selectedIds: selectedInvoiceIds,
                 occurredAt,
+              }
+            : scheduleRule
+            ? {
+                action: "addPersonalRule",
+                idempotencyKey: crypto.randomUUID(),
+                spaceId,
+                kind: kind === "expense" ? "expense" : "income",
+                name: (categoryLabel || descFallback).slice(0, 80),
+                amountMode: "fixed",
+                schedule: repeatType,
+                amount,
+                dueDay: Number(occurredOn.slice(8, 10)) || 1,
+                startsAt: occurredOn,
+                durationMonths: repeatType === "monthly" ? Number(repeatCount || 0) : 0,
+                category: (isSubscription ? "اشتراك" : description.trim()).slice(0, 40),
               }
             : {
                 action: "addTransaction",
@@ -5749,6 +5776,34 @@ function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose
           </div>
         ) : null}
       </div>
+      <label className="fb-check-row">
+        <input type="checkbox" checked={scheduled} onChange={(event) => setScheduled(event.target.checked)} />
+        <span>{locale === "ar" ? "دفع مجدول" : "Scheduled payment"}</span>
+      </label>
+      {scheduled ? (
+        <div className="fb-schedule-box">
+          <label>
+            <span>{locale === "ar" ? "تتكرر كل" : "Repeats every"}</span>
+            <input inputMode="numeric" value={repeatEvery} onChange={(event) => setRepeatEvery(event.target.value.replace(/[^\d]/g, ""))} />
+          </label>
+          <label>
+            <span>{locale === "ar" ? "النوع" : "Type"}</span>
+            <select value={repeatType} onChange={(event) => setRepeatType(event.target.value as "monthly" | "once")}>
+              <option value="monthly">{locale === "ar" ? "شهر" : "Month"}</option>
+              <option value="once">{locale === "ar" ? "مرة واحدة" : "Once"}</option>
+            </select>
+          </label>
+          <label>
+            <span>{locale === "ar" ? "عدد المرات" : "Times"}</span>
+            <input inputMode="numeric" value={repeatCount} onChange={(event) => setRepeatCount(event.target.value.replace(/[^\d]/g, ""))} />
+          </label>
+          <label className="fb-check-row">
+            <input type="checkbox" checked={isSubscription} onChange={(event) => setIsSubscription(event.target.checked)} />
+            <span>{locale === "ar" ? "هل هو اشتراك؟" : "Is this a subscription?"}</span>
+          </label>
+          {space && space.type !== "personal" ? <p className="modal-note">{locale === "ar" ? "الجدولة تُحفظ على المحفظة الشخصية. على الجمعية تُسجَّل العملية فوراً." : "Scheduling is stored on the personal wallet. On a circle the transaction posts now."}</p> : null}
+        </div>
+      ) : null}
       <div className="fb-when">
         <label>
           <span>{locale === "ar" ? "التاريخ" : "Date"}</span>

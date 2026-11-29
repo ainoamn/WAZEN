@@ -163,21 +163,22 @@ export function FbAccountsPage({
           return (
             <article key={space.id} className={`fb-account-card is-static${isDefault ? " is-default" : ""}`}>
               <button type="button" className="fb-account-card-main" onClick={() => onOpenSpace(space)}>
-                <header>
+                <div className="fb-txn-line">
                   <strong>{spaceName(space, locale)}</strong>
-                  <small>{typeLabel(space.type)}</small>
-                </header>
-                <b className={space.balance_minor < 0 ? "amount-negative" : "amount-positive"}>{money(space.balance_minor, space.currency, locale)}</b>
+                  <b className={space.balance_minor < 0 ? "amount-negative" : "amount-positive"}>{money(space.balance_minor, space.currency, locale)}</b>
+                </div>
+                <small>{typeLabel(space.type)}</small>
               </button>
               <footer className="fb-account-card-footer">
                 <label className="fb-default-toggle">
-                  <span>{locale === "ar" ? "الافتراضي" : "Default"}</span>
                   <input
                     type="checkbox"
                     checked={isDefault}
                     onChange={() => onSetDefault?.(isDefault ? "all" : space.id)}
                   />
+                  <span>{locale === "ar" ? "الافتراضي" : "Default"}</span>
                 </label>
+                <button type="button" className="item-mini" aria-label={locale === "ar" ? "فتح" : "Open"} onClick={() => onOpenSpace(space)}><Search size={16} /></button>
               </footer>
             </article>
           );
@@ -425,26 +426,28 @@ export function FbGoalsPage({ data, locale, onOpenSpace }: { data: FbDashboardSl
           const progress = Math.min(100, Math.round((Math.max(0, space.balance_minor) / Math.max(1, space.goal_minor)) * 100));
           const remain = Math.max(0, space.goal_minor - Math.max(0, space.balance_minor));
           return (
-            <article key={space.id} className="fb-debt-card" style={{ marginTop: 10 }}>
+            <article key={space.id} className="fb-goal-square">
               <header>
                 <strong>{spaceName(space, locale)}</strong>
-                <span>{progress}%</span>
+                <small>{locale === "ar" ? "كل الحسابات" : "All accounts"}</small>
               </header>
-              <small>{locale === "ar" ? "كل الحسابات" : "All accounts"} · {space.type}</small>
-              <div className="fb-debt-progress"><span style={{ width: `${progress}%` }} /></div>
-              <div className="fb-budget-amounts">
-                <span>{money(Math.max(0, space.balance_minor), space.currency, locale)}</span>
-                <b>{money(space.goal_minor, space.currency, locale)}</b>
+              <div className="fb-goal-body">
+                <div>
+                  <small>{locale === "ar" ? "المبلغ المراد الوصول إليه" : "Target"}</small>
+                  <b>{money(space.goal_minor, space.currency, locale)}</b>
+                  <small>{locale === "ar" ? "المبلغ المتبقي" : "Remaining"}</small>
+                  <b>{progress >= 100 ? (locale === "ar" ? "تم تحقيق الهدف!" : "Goal reached!") : money(remain, space.currency, locale)}</b>
+                </div>
+                <div className="fb-goal-donut" aria-hidden="true">
+                  <svg width="100" height="100" viewBox="0 0 36 36">
+                    <path stroke="#E0E0E0" strokeWidth="3.2" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+                    <path stroke="#4CAF50" strokeWidth="3.2" strokeLinecap="round" fill="none" strokeDasharray={`${progress}, 100`} d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+                  </svg>
+                  <span>{progress}%</span>
+                  <b>{money(Math.max(0, space.balance_minor), space.currency, locale)}</b>
+                </div>
               </div>
-              <p>{locale === "ar" ? "المبلغ المراد الوصول إليه" : "Target"} <strong>{money(space.goal_minor, space.currency, locale)}</strong></p>
-              <p className="fb-debt-remain">
-                {progress >= 100
-                  ? (locale === "ar" ? "تم تحقيق الهدف!" : "Goal reached!")
-                  : <>{locale === "ar" ? "المبلغ المتبقي" : "Remaining"} <strong>{money(remain, space.currency, locale)}</strong></>}
-              </p>
-              <div className="fb-debt-actions">
-                <button type="button" onClick={() => onOpenSpace(space)}><Search size={16} /></button>
-              </div>
+              <button type="button" className="item-mini" onClick={() => onOpenSpace(space)}><Search size={16} /></button>
             </article>
           );
         })}
