@@ -109,8 +109,11 @@ export function dashboardNavLocked(features: string[], viewId: string, graceSpac
   }
   if (viewId === "household") return !planAllowsSpaceType(features, "household") && !open.has("household");
   if (viewId === "trip") return !planAllowsSpaceType(features, "trip") && !open.has("trip");
-  if (viewId === "society" || viewId === "groups") {
+  if (viewId === "society" || viewId === "groups" || viewId === "debts") {
     return !planAllowsSpaceType(features, "society") && !open.has("society") && !open.has("group");
+  }
+  if (viewId === "charts_categories" || viewId === "charts_time" || viewId === "charts_future" || viewId === "charts_forecasts") {
+    return !(planHasFeature(features, "advanced_reports") || planHasFeature(features, "exports"));
   }
   return false;
 }

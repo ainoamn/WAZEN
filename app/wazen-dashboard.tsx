@@ -18,6 +18,19 @@ import { FoldWrap } from "../components/ui/collapsible-panel";
 import { HouseholdFamilyPanel } from "../components/household/household-family";
 import { WalletForecastPanel } from "../components/forecast/wallet-forecast";
 import { projectCashflow } from "../lib/wallet-forecast";
+import {
+  FbAccountsPage,
+  FbBudgetsPage,
+  FbCalendarPage,
+  FbChartsPage,
+  FbCreditCardsPage,
+  FbGoalsPage,
+  FbImportExportPage,
+  FbNetWorthPage,
+  FbOptionsPage,
+  FbScheduledPage,
+  FbSubscriptionsPage,
+} from "../components/fast/fb-pages";
 import { isPeriodLocked } from "../lib/accounting-periods";
 import { buildReportHtml, printWazenHtml, buildReceiptBodyHtml, buildReceiptQrDataUrl } from "../lib/reports";
 import { wrapPrintDocument } from "../lib/print-document";
@@ -66,6 +79,7 @@ import {
   ChevronDown,
   CircleDollarSign,
   Clock3,
+  CreditCard,
   Download,
   FileSpreadsheet,
   Printer,
@@ -134,10 +148,44 @@ const ACCENTS: { id: AccentId; labelAr: string; labelEn: string; swatch: string 
 function isAccentId(value: string | null | undefined): value is AccentId {
   return Boolean(value && ACCENTS.some((item) => item.id === value));
 }
-type ViewId = "overview" | "personal" | "household" | "groups" | "trip" | "society" | "transactions" | "reports" | "settings";
-const VIEW_IDS: ViewId[] = ["overview", "personal", "household", "groups", "trip", "society", "transactions", "reports", "settings"];
+type ViewId =
+  | "overview"
+  | "transactions"
+  | "scheduled"
+  | "subscriptions"
+  | "accounts"
+  | "ccards"
+  | "budgets"
+  | "debts"
+  | "goals"
+  | "charts_categories"
+  | "charts_time"
+  | "charts_future"
+  | "charts_forecasts"
+  | "calendar"
+  | "net_worth"
+  | "import_export"
+  | "options"
+  | "settings"
+  | "personal"
+  | "household"
+  | "groups"
+  | "trip"
+  | "society"
+  | "reports";
+const VIEW_IDS: ViewId[] = [
+  "overview", "transactions", "scheduled", "subscriptions", "accounts", "ccards", "budgets", "debts", "goals",
+  "charts_categories", "charts_time", "charts_future", "charts_forecasts", "calendar", "net_worth", "import_export", "options", "settings",
+  "personal", "household", "groups", "trip", "society", "reports",
+];
 function isViewId(value: string | null | undefined): value is ViewId {
   return Boolean(value && VIEW_IDS.includes(value as ViewId));
+}
+function normalizeViewId(value: string | null | undefined): ViewId | null {
+  if (!value) return null;
+  if (value === "groups") return "debts";
+  if (value === "reports") return "charts_categories";
+  return isViewId(value) ? value : null;
 }
 
 type User = { id: string; email: string; displayName: string; avatarUrl?: string | null; bhdSub?: string | null; isDemo: boolean; role?: string | null };
@@ -210,11 +258,26 @@ const copy = {
     personal: "المحفظة الشخصية",
     household: "المنزل والعائلة",
     groups: "ديون",
+    debts: "ديون",
     trip: "محفظة السفر",
     society: "الجمعيات",
-    transactions: "العمليات",
+    transactions: "معاملات",
+    scheduled: "المعاملات المجدولة",
+    subscriptions: "الاشتراكات",
+    accounts: "الحسابات",
+    ccards: "بطاقات الائتمان",
+    budgets: "الميزانيات",
+    goals: "الأهداف",
+    charts_categories: "رسم بياني: الفئات",
+    charts_time: "رسم بياني: الوقت",
+    charts_future: "رسم بياني: المستقبل",
+    charts_forecasts: "رسم بياني: التنبؤات",
+    calendar: "تقويم",
+    net_worth: "صافي الثروة",
+    import_export: "استيراد/تصدير",
+    options: "خيارات",
     reports: "التقارير",
-    settings: "الإعدادات",
+    settings: "إعدادات",
     logout: "تسجيل الخروج",
     workspace: "مساحتي المالية",
     add: "إضافة عملية",
@@ -292,9 +355,24 @@ const copy = {
     personal: "Personal wallet",
     household: "Home & family",
     groups: "Debts",
+    debts: "Debts",
     trip: "Travel wallet",
     society: "Savings circles",
     transactions: "Transactions",
+    scheduled: "Scheduled transactions",
+    subscriptions: "Subscriptions",
+    accounts: "Accounts",
+    ccards: "Credit cards",
+    budgets: "Budgets",
+    goals: "Goals",
+    charts_categories: "Charts: categories",
+    charts_time: "Charts: time",
+    charts_future: "Charts: future",
+    charts_forecasts: "Charts: forecasts",
+    calendar: "Calendar",
+    net_worth: "Net worth",
+    import_export: "Import / Export",
+    options: "Options",
     reports: "Reports",
     settings: "Settings",
     logout: "Sign out",
@@ -371,17 +449,32 @@ const copy = {
 
 const primaryNavItems: { id: ViewId; icon: typeof LayoutDashboard }[] = [
   { id: "overview", icon: LayoutDashboard },
-  { id: "personal", icon: WalletCards },
-  { id: "trip", icon: Plane },
-  { id: "society", icon: Repeat2 },
-  { id: "groups", icon: Users },
+  { id: "transactions", icon: ReceiptText },
+  { id: "scheduled", icon: Clock3 },
+  { id: "subscriptions", icon: Repeat2 },
+  { id: "accounts", icon: WalletCards },
+  { id: "ccards", icon: CreditCard },
+  { id: "budgets", icon: PiggyBank },
+  { id: "debts", icon: Scale },
+  { id: "goals", icon: Target },
+  { id: "calendar", icon: CalendarDays },
+  { id: "net_worth", icon: Landmark },
+];
+const chartNavItems: { id: ViewId; icon: typeof LayoutDashboard }[] = [
+  { id: "charts_categories", icon: BarChart3 },
+  { id: "charts_time", icon: BarChart3 },
+  { id: "charts_future", icon: BarChart3 },
+  { id: "charts_forecasts", icon: BarChart3 },
 ];
 const moreNavItems: { id: ViewId; icon: typeof LayoutDashboard }[] = [
+  { id: "personal", icon: WalletCards },
+  { id: "trip", icon: Plane },
+  { id: "society", icon: Users },
   { id: "household", icon: House },
-  { id: "transactions", icon: ReceiptText },
-  { id: "reports", icon: BarChart3 },
+  { id: "import_export", icon: Download },
+  { id: "options", icon: Palette },
 ];
-const navItems = [...primaryNavItems, ...moreNavItems];
+const navItems = [...primaryNavItems, ...chartNavItems, ...moreNavItems];
 
 const typeIcons: Record<string, typeof WalletCards> = {
   personal: WalletCards,
@@ -1647,7 +1740,7 @@ export function WazenDashboard() {
   const [locale, setLocale] = useState<Locale>("ar");
   const [theme, setTheme] = useState<ThemeMode>("light");
   const [accent, setAccent] = useState<AccentId>("emerald");
-  const [activeView, setActiveView] = useState<ViewId>(() => (isViewId(searchParams.get("view")) ? searchParams.get("view") as ViewId : "overview"));
+  const [activeView, setActiveView] = useState<ViewId>(() => normalizeViewId(searchParams.get("view")) ?? "overview");
   const [data, setDataState] = useState<DashboardData | null>(() => readDashboardCache<DashboardData>());
   const [loading, setLoading] = useState(() => !readDashboardCache());
   const [error, setError] = useState(false);
@@ -1804,17 +1897,19 @@ export function WazenDashboard() {
       document.documentElement.dataset.accent = nextAccent;
       const urlView = new URLSearchParams(window.location.search).get("view");
       const urlSpace = new URLSearchParams(window.location.search).get("space");
-      if (isViewId(urlView)) {
-        setActiveView(urlView);
-        if (urlSpace) setPickedSpaceId((current) => ({ ...current, [urlView]: urlSpace }));
+      const nextUrlView = normalizeViewId(urlView);
+      if (nextUrlView) {
+        setActiveView(nextUrlView);
+        if (urlSpace) setPickedSpaceId((current) => ({ ...current, [nextUrlView]: urlSpace }));
       } else {
         const storedView = window.localStorage.getItem("wazen-view");
         const storedSpace = window.localStorage.getItem("wazen-space") ?? undefined;
-        if (isViewId(storedView)) {
-          setActiveView(storedView);
-          if (storedSpace) setPickedSpaceId((current) => ({ ...current, [storedView]: storedSpace }));
+        const nextStored = normalizeViewId(storedView);
+        if (nextStored) {
+          setActiveView(nextStored);
+          if (storedSpace) setPickedSpaceId((current) => ({ ...current, [nextStored]: storedSpace }));
           const params = new URLSearchParams();
-          if (storedView !== "overview") params.set("view", storedView);
+          if (nextStored !== "overview") params.set("view", nextStored);
           if (storedSpace) params.set("space", storedSpace);
           const qs = params.toString();
           router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
@@ -2186,13 +2281,83 @@ export function WazenDashboard() {
               }).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "ARCHIVE_FAILED"));
             }} onTripExpense={() => { setEditingExpenseId(""); setModal("tripExpense"); }} onEditExpense={(expenseId) => { setEditingExpenseId(expenseId); setModal("tripExpense"); }} onCircleOrder={() => { if (!planHasFeature(planFeatures, "draws")) { showUpgradeNotice("draws", locale === "ar" ? "ترتيب الأدوار" : "Turn order"); return; } setModal("circleOrder"); }} onClonePeriod={() => setModal("clonePeriod")} onReopenPeriod={(periodId) => { if (window.confirm(locale === "ar" ? "إعادة فتح الفترة للتعديل؟ ستُسجَّل باسمك كل عملية فتح أو تعديل لاحقة." : "Reopen this period for corrections? Every reopen and later edit will be logged under your name.")) void apiFetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "reopenAccountingPeriod", idempotencyKey: crypto.randomUUID(), spaceId: activeSpace.id, periodId }) }).then(async (response) => { const result = await response.json() as Partial<DashboardData> & { error?: string }; if (!response.ok) throw new Error(result.error ?? "REOPEN_FAILED"); acceptWrite(result); flash(locale === "ar" ? "أُعيد فتح الفترة. يمكنك التعديل ثم إغلاقها مجدداً." : "Period reopened. You can edit, then close it again."); }).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "REOPEN_FAILED")); }} onClosePeriod={() => { if (window.confirm(locale === "ar" ? "إغلاق الفترة؟ لن يُسمح بذلك إن بقي على الأعضاء اشتراك أو تسويات غير مسدّدة." : "Close the period? This is blocked until every member settles dues and pending shares.")) void apiFetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "closeAccountingPeriod", idempotencyKey: crypto.randomUUID(), spaceId: activeSpace.id }) }).then(async (response) => { const result = await response.json() as Partial<DashboardData> & { error?: string }; if (!response.ok) throw new Error(dashboardError(result.error ?? "CLOSE_FAILED", locale)); acceptWrite(result); flash(locale === "ar" ? "أُغلقت الفترة المحاسبية. الجمعية مستمرة حتى نهايتها." : "Accounting period closed. The association continues."); }).catch((error: unknown) => window.alert(error instanceof Error ? error.message : dashboardError("CLOSE_FAILED", locale))); }} onSettle={(settlementId) => void settleReimbursement(settlementId)} onCompleteTurn={(turnId) => void completeCircleTurn(turnId)} onOpenMember={(memberId, focus) => { setActiveMemberId(memberId); setMemberLedgerFocus(focus ?? "all"); setModal("memberDetail"); }} onTxnChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث العملية" : "Transaction updated"); }} />
           )}
-          {activeView === "groups" && (viewLocked
-            ? <UpgradeGate locale={locale} title={locale === "ar" ? "الأعضاء يستدعون ترقية الباقة" : "Members need a plan upgrade"} text={locale === "ar" ? "إدارة الأعضاء للجمعيات والمجموعات غير مضمّنة في باقتك الحالية." : "Member management for circles and groups is not included in your current plan."} />
+          {(activeView === "groups" || activeView === "debts") && (viewLocked
+            ? <UpgradeGate locale={locale} title={locale === "ar" ? "الديون تستدعي ترقية الباقة" : "Debts need a plan upgrade"} text={locale === "ar" ? "إدارة الديون والسلف للجمعيات غير مضمّنة في باقتك الحالية." : "Debts and credits for circles are not included in your current plan."} />
             : <MembersView data={mainData ?? data} locale={locale} onInvite={() => setModal("invite")} onOpenPerson={(memberId, focus, editContact) => { setActiveMemberId(memberId); setMemberLedgerFocus(focus ?? "all"); setEditMemberOnOpen(Boolean(editContact)); setModal("memberProfile"); }} onSmartPay={(memberId) => { if (!planHasFeature(planFeatures, "smart_accountant")) { showUpgradeNotice("smart_accountant", locale === "ar" ? "المحاسب الذكي" : "Smart accountant"); return; } setActiveMemberId(memberId); setModal("smartPay"); }} onMerged={(message) => { flash(message); void load(true); }} />)}
           {activeView === "transactions" && <TransactionsView data={mainData ?? data} locale={locale} onChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث العملية" : "Transaction updated"); }} />}
+          {activeView === "scheduled" && <FbScheduledPage data={mainData ?? data} locale={locale} />}
+          {activeView === "subscriptions" && <FbSubscriptionsPage data={mainData ?? data} locale={locale} />}
+          {activeView === "accounts" && (
+            <FbAccountsPage
+              data={mainData ?? data}
+              locale={locale}
+              onAddWallet={openNewWallet}
+              onOpenSpace={(space) => {
+                const view = space.type === "group" || space.type === "society" ? "society" : (["personal", "household", "trip"].includes(space.type) ? space.type as ViewId : "society");
+                changeView(view, space.id);
+              }}
+            />
+          )}
+          {activeView === "ccards" && <FbCreditCardsPage data={mainData ?? data} locale={locale} />}
+          {activeView === "budgets" && <FbBudgetsPage data={mainData ?? data} locale={locale} />}
+          {activeView === "goals" && (
+            <FbGoalsPage
+              data={mainData ?? data}
+              locale={locale}
+              onOpenSpace={(space) => {
+                const view = space.type === "group" || space.type === "society" ? "society" : (["personal", "household", "trip"].includes(space.type) ? space.type as ViewId : "society");
+                changeView(view, space.id);
+              }}
+            />
+          )}
+          {activeView === "calendar" && <FbCalendarPage data={mainData ?? data} locale={locale} />}
+          {activeView === "net_worth" && <FbNetWorthPage data={mainData ?? data} locale={locale} />}
+          {activeView === "charts_categories" && (viewLocked
+            ? <UpgradeGate locale={locale} title={locale === "ar" ? "الرسوم تستدعي ترقية" : "Charts need upgrade"} text={locale === "ar" ? "الرسوم البيانية غير مضمّنة في باقتك." : "Charts are not on your plan."} />
+            : <FbChartsPage data={mainData ?? data} locale={locale} mode="categories" />)}
+          {activeView === "charts_time" && (viewLocked
+            ? <UpgradeGate locale={locale} title={locale === "ar" ? "الرسوم تستدعي ترقية" : "Charts need upgrade"} text={locale === "ar" ? "الرسوم البيانية غير مضمّنة في باقتك." : "Charts are not on your plan."} />
+            : <FbChartsPage data={mainData ?? data} locale={locale} mode="time" />)}
+          {activeView === "charts_future" && (viewLocked
+            ? <UpgradeGate locale={locale} title={locale === "ar" ? "الرسوم تستدعي ترقية" : "Charts need upgrade"} text={locale === "ar" ? "الرسوم البيانية غير مضمّنة في باقتك." : "Charts are not on your plan."} />
+            : <FbChartsPage data={mainData ?? data} locale={locale} mode="future" />)}
+          {activeView === "charts_forecasts" && (viewLocked
+            ? <UpgradeGate locale={locale} title={locale === "ar" ? "الرسوم تستدعي ترقية" : "Charts need upgrade"} text={locale === "ar" ? "الرسوم البيانية غير مضمّنة في باقتك." : "Charts are not on your plan."} />
+            : <FbChartsPage data={mainData ?? data} locale={locale} mode="forecasts" />)}
           {activeView === "reports" && (viewLocked
             ? <UpgradeGate locale={locale} title={locale === "ar" ? "التقارير تستدعي ترقية الباقة" : "Reports need a plan upgrade"} text={locale === "ar" ? "التقارير التفصيلية والتصدير غير مضمّنة في باقتك. رقِّ الباقة لتفعيلها." : "Advanced reports and exports are not on your plan. Upgrade to unlock them."} />
             : <ReportsPanel data={mainData ?? data} locale={locale} totals={totals} />)}
+          {activeView === "import_export" && (
+            <FbImportExportPage
+              locale={locale}
+              canExport={planHasFeature(planFeatures, "exports")}
+              onExportJson={() => { if (!planHasFeature(planFeatures, "exports")) { goToPricing(); return; } window.location.href = "/api/platform?view=export&format=json"; }}
+              onExportCsv={() => {
+                if (!planHasFeature(planFeatures, "exports")) { goToPricing(); return; }
+                const csv = [["date", "description", "kind", "amount_minor"], ...data.transactions.map((row) => [row.occurred_at, transactionName(row, locale), row.kind, String(row.amount_minor)])]
+                  .map((row) => row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(","))
+                  .join("\n");
+                const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+                const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = "wazen-transactions.csv"; link.click(); URL.revokeObjectURL(link.href);
+              }}
+              onImportCsv={(file) => {
+                if (!file) return;
+                if (!planHasFeature(planFeatures, "exports")) { goToPricing(); return; }
+                window.alert(locale === "ar" ? "استخدم إعدادات المحفظة أو الاستيراد البنكي من الإعدادات المتقدمة لاستيراد الملف." : "Use advanced settings / bank CSV import to load the file.");
+                changeView("settings");
+              }}
+            />
+          )}
+          {activeView === "options" && (
+            <FbOptionsPage
+              locale={locale}
+              theme={theme}
+              accent={accent}
+              onToggleTheme={toggleTheme}
+              onAccent={(id) => { if (isAccentId(id)) applyAccent(id); }}
+              accentOptions={ACCENTS}
+            />
+          )}
           {activeView === "settings" && <SettingsView user={data.user} locale={locale} entitlements={data.entitlements} spaces={data.spaces} onLogout={() => void logout()} onSaved={(next) => { acceptWrite(next); flash(locale === "ar" ? "تم حفظ بيانات الحساب" : "Profile saved"); }} />}
         </div>
       </main>
@@ -2461,7 +2626,7 @@ function Sidebar({ locale, active, open, entitlements, memberSpaceTypes = [], ro
               <button
                 key={id}
                 type="button"
-                className={`${active === id ? "active" : ""}${locked ? " is-plan-locked" : ""}`}
+                className={`${active === id || (id === "debts" && active === "groups") ? "active" : ""}${locked ? " is-plan-locked" : ""}`}
                 aria-label={locked ? `${t[id]} — ${locale === "ar" ? "يحتاج ترقية" : "needs upgrade"}` : t[id]}
                 onClick={() => {
                   if (locked) {
@@ -2477,6 +2642,29 @@ function Sidebar({ locale, active, open, entitlements, memberSpaceTypes = [], ro
             );
           })}
         </nav>
+        <div className="sidebar-more">
+          <small>{locale === "ar" ? "رسم بياني" : "Charts"}</small>
+          {chartNavItems.map(({ id, icon: Icon }) => {
+            const locked = dashboardNavLocked(features, id, graceTypes, memberSpaceTypes);
+            return (
+              <button
+                key={id}
+                type="button"
+                className={`${active === id ? "active" : ""}${locked ? " is-plan-locked" : ""}`}
+                onClick={() => {
+                  if (locked) {
+                    onLocked(id);
+                    return;
+                  }
+                  onNavigate(id);
+                }}
+              >
+                <Icon size={18} strokeWidth={active === id ? 2.2 : 1.8} /><span>{t[id]}</span>
+                {locked && <PlanLockBadge locale={locale} />}
+              </button>
+            );
+          })}
+        </div>
         <div className="sidebar-more">
           <small>{locale === "ar" ? "المزيد" : "More"}</small>
           {moreNavItems.map(({ id, icon: Icon }) => {
