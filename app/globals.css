@@ -2770,3 +2770,134 @@ html[dir="rtl"] .statement-share-movements tr.is-paid td:first-child,
 @media (max-width: 900px) {
   .admin-email-layout { grid-template-columns: 1fr; }
 }
+
+/* —— Fast-style shell: tabs, FAB, member cards (Nov 2026) —— */
+:root {
+  --fast-blue: #3d5afe;
+  --fast-header: #3949ab;
+  --fab-income: #43a047;
+  --fab-expense: #e53935;
+}
+.app-shell.fast-shell .topbar {
+  background: var(--fast-header);
+  color: #fff;
+  border-bottom: 0;
+  box-shadow: 0 2px 10px rgba(30, 40, 120, .18);
+}
+.app-shell.fast-shell .topbar .eyebrow { color: rgba(255,255,255,.72); }
+.app-shell.fast-shell .topbar h1 { color: #fff; letter-spacing: -.02em; }
+.app-shell.fast-shell .topbar-actions .secondary-button,
+.app-shell.fast-shell .topbar-actions .language-button,
+.app-shell.fast-shell .topbar-actions .icon-button {
+  background: rgba(255,255,255,.12);
+  color: #fff;
+  border-color: rgba(255,255,255,.18);
+}
+.app-shell.fast-shell .topbar-actions .secondary-button:hover,
+.app-shell.fast-shell .topbar-actions .language-button:hover,
+.app-shell.fast-shell .topbar-actions .icon-button:hover {
+  background: rgba(255,255,255,.22);
+}
+.app-shell.fast-shell .sidebar-nav button.active {
+  background: #e8eaf6;
+  color: var(--fast-header);
+  box-shadow: inset -3px 0 0 var(--fast-blue);
+}
+[dir="ltr"] .app-shell.fast-shell .sidebar-nav button.active {
+  box-shadow: inset 3px 0 0 var(--fast-blue);
+}
+.space-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 4px;
+  background: #eef1f6;
+  border-radius: 14px;
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+.space-tabs button {
+  border: 0;
+  background: transparent;
+  color: #5c6b7a;
+  font: inherit;
+  font-weight: 700;
+  font-size: 13px;
+  padding: 10px 14px;
+  border-radius: 11px;
+  cursor: pointer;
+  min-height: 40px;
+}
+.space-tabs button.active {
+  background: #fff;
+  color: var(--fast-header);
+  box-shadow: 0 2px 8px rgba(40, 50, 90, .08);
+}
+.space-tab-panel { display: flex; flex-direction: column; gap: 18px; }
+.member-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  padding: 4px 2px 12px;
+}
+.member-claim-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 14px 12px;
+  border-radius: 16px;
+  background: #fff;
+  border: 1px solid var(--line);
+  box-shadow: 0 6px 18px rgba(28, 45, 40, .04);
+  text-align: start;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+.member-claim-card:hover { border-color: #c5d0e0; }
+.member-claim-card .member-name { display: flex; align-items: center; gap: 10px; }
+.member-claim-card .member-name i {
+  width: 40px; height: 40px; border-radius: 50%;
+  display: grid; place-items: center; color: #fff; font-weight: 800; flex: 0 0 40px;
+}
+.member-claim-card .member-name strong { display: block; font-size: 14px; }
+.member-claim-card .member-name span { display: block; font-size: 11px; color: var(--muted); }
+.member-claim-card .claim-amount {
+  font-size: 22px; font-weight: 800; direction: ltr; unicode-bidi: plaintext;
+}
+.member-claim-card .claim-amount.is-credit { color: var(--green); }
+.member-claim-card .claim-amount.is-debit { color: var(--rose); }
+.member-claim-card .claim-amount.is-zero { color: var(--muted); font-size: 18px; }
+.members-layout-toggle {
+  display: inline-flex; gap: 4px; padding: 3px; border-radius: 10px; background: #eef1f6;
+}
+.members-layout-toggle button {
+  border: 0; background: transparent; border-radius: 8px; padding: 6px 10px;
+  font: inherit; font-size: 12px; font-weight: 700; color: #5c6b7a; cursor: pointer;
+}
+.members-layout-toggle button.active { background: #fff; color: var(--fast-header); }
+.dashboard-fab {
+  position: fixed;
+  inset-inline-end: 22px;
+  bottom: 22px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+}
+.dashboard-fab button {
+  width: 56px; height: 56px; border-radius: 50%; border: 0;
+  color: #fff; font-size: 28px; font-weight: 700; line-height: 1;
+  cursor: pointer; box-shadow: 0 8px 20px rgba(0,0,0,.18);
+  display: grid; place-items: center;
+}
+.dashboard-fab .fab-income { background: var(--fab-income); }
+.dashboard-fab .fab-expense { background: var(--fab-expense); }
+.dashboard-fab button:active { transform: scale(.96); }
+@media (max-width: 720px) {
+  .dashboard-fab { inset-inline-end: 14px; bottom: 14px; }
+  .dashboard-fab button { width: 52px; height: 52px; }
+  .space-hero-facts-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

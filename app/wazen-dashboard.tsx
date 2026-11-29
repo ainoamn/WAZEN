@@ -1658,6 +1658,7 @@ export function WazenDashboard() {
   const [receiptTxnId, setReceiptTxnId] = useState<string | undefined>(undefined);
   const [withdrawMemberId, setWithdrawMemberId] = useState("");
   const [editingExpenseId, setEditingExpenseId] = useState("");
+  const [txnInitialKind, setTxnInitialKind] = useState<"expense" | "income" | "contribution" | "reimbursement" | undefined>(undefined);
   const [toast, setToast] = useState("");
   const [upgradeNotice, setUpgradeNotice] = useState<{ title: string; text: string } | null>(null);
   const [dismissedAlerts, setDismissedAlerts] = useState<Record<string, string>>({});
@@ -2010,8 +2011,12 @@ export function WazenDashboard() {
         ? (locale === "ar" ? "إضافة محفظة سفر" : "Add trip wallet")
         : (locale === "ar" ? "إضافة محفظة" : "Add wallet");
 
+  const fabCanAdd = Boolean(activeSpace && canActorTxnAction(data, activeSpace, "add"))
+    || (activeView === "overview" && data.spaces.some((space) => canActorTxnAction(data, space, "add")));
+  const fabGroupExpense = Boolean(activeSpace && ["household", "trip", "society", "group"].includes(activeSpace.type));
+
   return (
-    <div className="app-shell">
+    <div className="app-shell fast-shell">
       <Sidebar locale={locale} active={activeView} open={sidebarOpen} entitlements={data.entitlements} memberSpaceTypes={memberTypes} role={data.user.role} onNavigate={changeView} onLocked={(id) => showUpgradeNotice(id, id === "documents" ? (locale === "ar" ? "الإيصالات والكشوفات" : "Documents & statements") : t[id])} onClose={() => setSidebarOpen(false)} onLogout={() => void logout()} />
 
       <main className="main-shell">
@@ -2019,7 +2024,7 @@ export function WazenDashboard() {
           <div className="topbar-title">
             <button type="button" className="mobile-menu" onClick={() => setSidebarOpen(true)} aria-label={locale === "ar" ? "فتح القائمة" : "Open menu"} aria-expanded={sidebarOpen}><Menu size={22} /></button>
             <div>
-              <p className="eyebrow">{t.greeting}، {data.user.displayName.split(" ")[0]} 👋</p>
+              <p className="eyebrow">{activeSpace ? nameOf(activeSpace, locale) : `${t.greeting}، ${data.user.displayName.split(" ")[0]}`}</p>
               <h1>{t[activeView]}</h1>
             </div>
           </div>
@@ -2167,7 +2172,7 @@ export function WazenDashboard() {
             </>
           )}
           {activeSpace && !viewLocked && (
-            <SpaceDetail space={activeSpace} data={data} locale={locale} onAdd={() => setModal("transaction")} onInvite={() => setModal("invite")} onImportPack={activeSpace.type === "society" || activeSpace.type === "group" ? () => setModal("societyImport") : undefined} onEditWallet={() => setModal("editWallet")} onToggleArchived={() => setShowArchived((current) => !current)} showArchived={showArchived} onAddWallet={openNewWallet} addWalletLabel={addWalletLabel} canCreateWallet={canCreateCurrentType} onArchiveWallet={() => {
+            <SpaceDetail space={activeSpace} data={data} locale={locale} onAdd={() => { setTxnInitialKind(undefined); setModal("transaction"); }} onInvite={() => setModal("invite")} onImportPack={activeSpace.type === "society" || activeSpace.type === "group" ? () => setModal("societyImport") : undefined} onEditWallet={() => setModal("editWallet")} onToggleArchived={() => setShowArchived((current) => !current)} showArchived={showArchived} onAddWallet={openNewWallet} addWalletLabel={addWalletLabel} canCreateWallet={canCreateCurrentType} onArchiveWallet={() => {
               const archived = (activeSpace.status ?? "active") === "archived";
               if (!window.confirm(archived ? (locale === "ar" ? "إلغاء أرشفة هذه الجمعية وإعادتها للقائمة؟" : "Unarchive this association?") : (locale === "ar" ? "أرشفة هذه المحفظة؟ يتحقق النظام أولاً أن كل الحسابات مسوّاة وكل المبالغ مدفوعة، ثم يختمها للقراءة فقط وتختفي بياناتها من الشاشة الرئيسية. يمكن استعادتها من «عرض المؤرشف»." : "Archive this wallet? The system first checks every balance is settled and paid, then seals it read-only and hides its data from the main screens. Restore it from “show archived”."))) return;
               void apiFetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "archiveWallet", idempotencyKey: crypto.randomUUID(), spaceId: activeSpace.id, archived: !archived }) }).then(async (response) => {
@@ -2190,12 +2195,44 @@ export function WazenDashboard() {
       </main>
 
       {modal === "transaction" && (
-        <TransactionModal data={data} locale={locale} preferredSpaceId={activeSpace?.id} onClose={() => setModal(null)} onSaved={(next, options) => {
+        <TransactionModal data={data} locale={locale} preferredSpaceId={activeSpace?.id} initialKind={txnInitialKind} onClose={() => { setModal(null); setTxnInitialKind(undefined); }} onSaved={(next, options) => {
           acceptWrite(next, options);
           setModal(null);
+          setTxnInitialKind(undefined);
           flash(locale === "ar" ? "تم تسجيل العملية وتحديث بيانات العضو" : "Transaction saved and member ledger updated");
         }} />
       )}
+      {fabCanAdd && !modal ? (
+        <div className="dashboard-fab" role="group" aria-label={locale === "ar" ? "إضافة سريعة" : "Quick add"}>
+          <button
+            type="button"
+            className="fab-income"
+            title={locale === "ar" ? "مساهمة / دخل" : "Contribution / income"}
+            aria-label={locale === "ar" ? "مساهمة أو دخل" : "Contribution or income"}
+            onClick={() => {
+              setTxnInitialKind(activeSpace && activeSpace.type !== "personal" ? "contribution" : "income");
+              setModal("transaction");
+            }}
+          >+</button>
+          {fabGroupExpense ? (
+            <button
+              type="button"
+              className="fab-expense"
+              title={locale === "ar" ? "مصروف جماعي" : "Group expense"}
+              aria-label={locale === "ar" ? "مصروف جماعي" : "Group expense"}
+              onClick={() => { setEditingExpenseId(""); setModal("tripExpense"); }}
+            >−</button>
+          ) : (
+            <button
+              type="button"
+              className="fab-expense"
+              title={locale === "ar" ? "مصروف" : "Expense"}
+              aria-label={locale === "ar" ? "مصروف" : "Expense"}
+              onClick={() => { setTxnInitialKind("expense"); setModal("transaction"); }}
+            >−</button>
+          )}
+        </div>
+      ) : null}
       {modal === "wallet" && (
         <WalletModal data={data} locale={locale} defaultType={walletDefaultType} lockType={activeView === "society"} onClose={() => setModal(null)} onSaved={(next) => {
           const created = (next.spaces ?? []).find((space) => !data.spaces.some((existing) => existing.id === space.id));
@@ -3015,11 +3052,20 @@ function SpaceDetail({ space, data, locale, onAdd, onInvite, onImportPack, onEdi
   const myRole = myRoleInSpace(data, space);
   const canAddTxn = canActorTxnAction(data, space, "add");
   const canManageRoles = ["owner", "manager"].includes(myRole);
+  type SpaceTab = "summary" | "members" | "activity" | "more";
+  const [spaceTab, setSpaceTab] = useState<SpaceTab>(space.type === "personal" ? "summary" : "summary");
+  const showTabs = space.type !== "personal";
+  const tabs: Array<{ id: SpaceTab; ar: string; en: string }> = [
+    { id: "summary", ar: "ملخص", en: "Summary" },
+    { id: "members", ar: "أعضاء", en: "Members" },
+    { id: "activity", ar: "عمليات", en: "Activity" },
+    { id: "more", ar: "المزيد", en: "More" },
+  ];
   return <div className="dashboard-stack">
     <div className="space-toolbar">
       {canAddTxn ? <button type="button" onClick={onAdd}><Plus size={16} />{t.add}</button> : null}
       {["trip", "society", "group"].includes(space.type) && canManageRoles ? <button type="button" onClick={onInvite}><UserPlus size={16} />{t.invite}</button> : null}
-      {onImportPack && canManageRoles ? <button type="button" onClick={onImportPack}><Upload size={16} />{locale === "ar" ? "استيراد حزمة" : "Import pack"}</button> : null}
+      {["household", "trip", "society", "group"].includes(space.type) ? <button type="button" className="primary-button" onClick={onTripExpense}><Plus size={15} />{locale === "ar" ? "مصروف جماعي" : "Group expense"}</button> : null}
       <StatementPrintMenu
         locale={locale}
         locked={!canPrintForSpace(data, space)}
@@ -3064,6 +3110,18 @@ function SpaceDetail({ space, data, locale, onAdd, onInvite, onImportPack, onEdi
         ]}
       />
     </div>
+    {showTabs ? (
+      <nav className="space-tabs" aria-label={locale === "ar" ? "أقسام المحفظة" : "Wallet sections"}>
+        {tabs.map((tab) => (
+          <button key={tab.id} type="button" className={spaceTab === tab.id ? "active" : ""} onClick={() => setSpaceTab(tab.id)}>
+            {locale === "ar" ? tab.ar : tab.en}
+            {tab.id === "members" && members.length ? ` · ${members.filter((m) => (m.status ?? "active") === "active").length}` : ""}
+            {tab.id === "activity" && pendingSettlements ? ` · ${pendingSettlements}` : ""}
+          </button>
+        ))}
+      </nav>
+    ) : null}
+    {(!showTabs || spaceTab === "summary") ? <div className="space-tab-panel">
     <FoldWrap id={`${space.id}:hero`} label={locale === "ar" ? "طي رأس المحفظة" : "Fold wallet header"}>
     <section className={`space-hero accent-${space.accent}`}>
       <div className="space-hero-top">
@@ -3157,7 +3215,6 @@ function SpaceDetail({ space, data, locale, onAdd, onInvite, onImportPack, onEdi
       />
     )}
     {goal > 0 && space.type !== "personal" && <FoldWrap id={`${space.id}:goal`}><article className="panel goal-wide"><div className="panel-heading"><div><span className="section-kicker"><Target size={15} />{locale === "ar" ? "تقدم الهدف" : "Goal progress"}</span><h2>{nameOf(space, locale)}</h2></div><strong>{progress}%</strong></div><div className="progress-track tall"><span style={{ width: `${progress}%` }} /></div><div className="goal-wide-values"><span>{formatMoney(goalCollected, space.currency, locale)}</span><span>{formatMoney(goal, space.currency, locale)}</span></div></article></FoldWrap>}
-    {members.length > 0 && space.type !== "personal" && <FoldWrap id={`${space.id}:members`}><MembersTable members={members} locale={locale} currency={space.currency} data={data} spaceId={space.id} tripUsesFundCash={tripUsesFundCash} onOpenMember={onOpenMember} onChanged={onTxnChanged} /></FoldWrap>}
     {["society", "group"].includes(space.type) && (
       <FoldWrap id={`${space.id}:holdings`}>
         <SpaceHoldingsPanel
@@ -3171,8 +3228,17 @@ function SpaceDetail({ space, data, locale, onAdd, onInvite, onImportPack, onEdi
         />
       </FoldWrap>
     )}
+    </div> : null}
+    {showTabs && spaceTab === "members" ? <div className="space-tab-panel">
+    {members.length > 0 && space.type !== "personal" && <FoldWrap id={`${space.id}:members`}><MembersTable members={members} locale={locale} currency={space.currency} data={data} spaceId={space.id} tripUsesFundCash={tripUsesFundCash} preferCards onOpenMember={onOpenMember} onChanged={onTxnChanged} /></FoldWrap>}
+    {!members.length ? <article className="panel"><div className="empty-state"><Users size={22} /><span>{locale === "ar" ? "لا أعضاء بعد. ادعُ عضواً للبدء." : "No members yet. Invite someone to start."}</span><button type="button" className="primary-button" onClick={onInvite}><UserPlus size={16} />{t.invite}</button></div></article> : null}
+    </div> : null}
+    {showTabs && spaceTab === "activity" ? <div className="space-tab-panel">
     {["household", "trip", "society", "group"].includes(space.type) && <FoldWrap id={`${space.id}:expenses`}><article className="panel workflow-panel"><div className="panel-heading"><div><span className="section-kicker"><Plane size={15} />{locale === "ar" ? "المصروفات والتسويات" : "Expenses & settlements"}</span><h2>{locale === "ar" ? "من أي حساب دُفع؟ وما له / عليه" : "Paid-from account and balances"}</h2></div><div className="section-title-actions">{space.type === "trip" && <StatementPrintMenu locale={locale} locked={!canPrintForSpace(data, space)} canShare={planHasFeature(planFeaturesOf(data), "whatsapp")} space={space} data={data} />}<button type="button" className="secondary-button" onClick={() => { if (window.confirm(locale === "ar" ? "إعادة تقسيم كل المصروفات بالتساوي على الأعضاء الحاليين بمن فيهم الجدد؟" : "Re-split every expense equally across current members, including new ones?")) void apiFetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "resplitTripExpenses", idempotencyKey: crypto.randomUUID(), spaceId: space.id }) }).then(async (response) => { const result = await response.json() as Partial<DashboardData> & { error?: string }; if (!response.ok) throw new Error(result.error ?? "RESPLIT_FAILED"); onTxnChanged(result); }).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "RESPLIT_FAILED")); }}><Users size={15} />{locale === "ar" ? "تقسيم الكل بالتساوي" : "Split all equally"}</button><button type="button" className="secondary-button" onClick={() => { if (window.confirm(locale === "ar" ? "تصفية التسويات: جمع صافي كل عضو عبر كل المصروفات في تحويلات كبيرة (من عليه إلى من له) بدل تقسيم كل فاتورة على حدة؟ التحويلات التي وُسِمت تم التسوية تبقى كما هي." : "Net all trip balances into large person-to-person transfers instead of splitting each bill? Already marked-settled transfers stay.")) void apiFetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "netTripSettlements", idempotencyKey: crypto.randomUUID(), spaceId: space.id }) }).then(async (response) => { const result = await response.json() as Partial<DashboardData> & { error?: string }; if (!response.ok) throw new Error(result.error ?? "NET_SETTLEMENTS_FAILED"); onTxnChanged(result); }).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "NET_SETTLEMENTS_FAILED")); }}><Scale size={15} />{locale === "ar" ? "تصفية التسويات" : "Net settlements"}</button><button className="primary-button" onClick={onTripExpense}><Plus size={15} />{locale === "ar" ? "مصروف جماعي" : "Group expense"}</button></div></div><TripExpenseList space={space} data={data} locale={locale} onEditExpense={onEditExpense} onTxnChanged={onTxnChanged} /><TripSettlementLedger space={space} data={data} locale={locale} members={members} onSettle={onSettle} onChanged={onTxnChanged} /></article></FoldWrap>}
     {space.type !== "personal" && space.type !== "trip" && <SpaceTransactionsPanel space={space} data={data} locale={locale} onAdd={onAdd} onTxnChanged={onTxnChanged} />}
+    {space.type === "trip" && <SpaceTransactionsPanel space={space} data={data} locale={locale} onAdd={onAdd} onTxnChanged={onTxnChanged} />}
+    </div> : null}
+    {showTabs && spaceTab === "more" ? <div className="space-tab-panel">
     {["society", "group"].includes(space.type) && <FoldWrap id={`${space.id}:periods`}><article className="panel workflow-panel"><div className="panel-heading"><div><span className="section-kicker"><Repeat2 size={15} />{locale === "ar" ? "الفترة المحاسبية والأدوار" : "Accounting period & turns"}</span><h2>{locale === "ar" ? "إغلاق الفترة أو فتح سنة جديدة" : "Close the period or open a new year"}</h2></div><div className="section-title-actions"><button type="button" className="secondary-button" onClick={onClosePeriod}>{locale === "ar" ? "إغلاق الفترة" : "Close period"}</button><button type="button" className="primary-button" onClick={onClonePeriod}>{locale === "ar" ? "فتح فترة جديدة / استنساخ" : "New period / clone"}</button><button className="primary-button" onClick={onCircleOrder}><Repeat2 size={15} />{locale === "ar" ? "إعداد الأدوار" : "Configure turns"}{planHasFeature(planFeaturesOf(data), "draws") ? null : <PlanLockBadge locale={locale} />}</button></div></div><p className="modal-note">{locale === "ar" ? "لا تُغلق الفترة حتى يسدّد كل الأعضاء ما عليهم من اشتراك وتسويات. بعد الإغلاق يمكن إعادة الفتح للتعديل مع تسجيل من فتح وما عُدّل." : "Do not close the period until every member has settled dues and pending shares. After closing you can reopen for corrections; who reopened and what changed are logged."}</p><div className="circle-order-list">{(data.periods ?? []).filter((period) => period.space_id === space.id).map((period) => {
       const statusLabel = period.status === "open" ? (locale === "ar" ? "مفتوحة" : "Open") : period.status === "reopened" ? (locale === "ar" ? "مفتوحة للتعديل" : "Reopened") : (locale === "ar" ? "مغلقة" : "Closed");
       const actor = period.status === "closed"
@@ -3184,6 +3250,16 @@ function SpaceDetail({ space, data, locale, onAdd, onInvite, onImportPack, onEdi
     })}{data.circleTurns.filter((turn) => turn.space_id === space.id).map((turn) => <div key={turn.id}><b>{turn.turn_number}</b><span>{turn.display_name}</span><strong>{formatMoney(turn.amount_minor, space.currency, locale)}</strong><em>{turn.status}</em>{turn.status === "scheduled" && <button disabled={turn.id !== nextCircleTurn?.id} onClick={() => onCompleteTurn(turn.id)}>{locale === "ar" ? "صرف الدور" : "Pay turn"}</button>}</div>)}{!data.circleTurns.some((turn) => turn.space_id === space.id) && !(data.periods ?? []).some((period) => period.space_id === space.id) && <Empty locale={locale} />}</div>
       {(data.periodEvents ?? []).filter((event) => event.space_id === space.id).length > 0 && <div className="period-event-list"><h3>{locale === "ar" ? "سجل الفتح والتعديلات" : "Reopen and correction log"}</h3>{(data.periodEvents ?? []).filter((event) => event.space_id === space.id).slice(0, 40).map((event) => <p key={event.id}><strong>{event.actor_name || "—"}</strong><span>{new Date(event.created_at).toLocaleString(locale === "ar" ? "ar-OM" : "en-GB")}</span><em>{locale === "ar" ? (event.summary_ar || event.action) : (event.summary_en || event.action)}</em></p>)}</div>}
     </article></FoldWrap>}
+    {!["society", "group"].includes(space.type) ? (
+      <article className="panel">
+        <p className="modal-note">{locale === "ar" ? "ضبط المحفظة والأرشفة من قائمة «المزيد» في شريط الأدوات أعلاه." : "Wallet setup and archive are in the overflow menu on the toolbar above."}</p>
+        <div className="section-title-actions">
+          <button type="button" className="secondary-button" onClick={onEditWallet}><Pencil size={15} />{locale === "ar" ? "ضبط المحفظة" : "Wallet setup"}</button>
+          <button type="button" className="secondary-button" onClick={onArchiveWallet}><Archive size={15} />{(space.status ?? "active") === "archived" ? (locale === "ar" ? "استعادة" : "Restore") : (locale === "ar" ? "أرشفة" : "Archive")}</button>
+        </div>
+      </article>
+    ) : null}
+    </div> : null}
   </div>;
 }
 
@@ -3399,10 +3475,11 @@ function MembersView({ data, locale, onInvite, onOpenPerson, onSmartPay, onMerge
   );
 }
 
-function MembersTable({ members, locale, currency, data, spaceId, tripUsesFundCash, onWithdraw, onOpenMember, onChanged }: { members: Member[]; locale: Locale; currency: string; data?: DashboardData; spaceId?: string; tripUsesFundCash?: boolean; onWithdraw?: (memberId: string) => void; onOpenMember?: (memberId: string, focus?: MemberLedgerFocus) => void; onChanged?: (next: Partial<DashboardData>) => void }) {
+function MembersTable({ members, locale, currency, data, spaceId, tripUsesFundCash, preferCards = true, onWithdraw, onOpenMember, onChanged }: { members: Member[]; locale: Locale; currency: string; data?: DashboardData; spaceId?: string; tripUsesFundCash?: boolean; preferCards?: boolean; onWithdraw?: (memberId: string) => void; onOpenMember?: (memberId: string, focus?: MemberLedgerFocus) => void; onChanged?: (next: Partial<DashboardData>) => void }) {
   const t = copy[locale];
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<RosterSort>("asIs");
+  const [layout, setLayout] = useState<"cards" | "table">(preferCards ? "cards" : "table");
   const [exportOpen, setExportOpen] = useState(false);
   const [resendingId, setResendingId] = useState<string | null>(null);
   const [lifecycleId, setLifecycleId] = useState<string | null>(null);
@@ -3655,6 +3732,10 @@ function MembersTable({ members, locale, currency, data, spaceId, tripUsesFundCa
           onSort={setSort}
           onOpenExport={() => setExportOpen(true)}
         />
+        <div className="members-layout-toggle" role="group" aria-label={locale === "ar" ? "عرض الأعضاء" : "Members layout"}>
+          <button type="button" className={layout === "cards" ? "active" : ""} onClick={() => setLayout("cards")}>{locale === "ar" ? "بطاقات" : "Cards"}</button>
+          <button type="button" className={layout === "table" ? "active" : ""} onClick={() => setLayout("table")}>{locale === "ar" ? "جدول" : "Table"}</button>
+        </div>
       </div>
       {exportOpen ? (
         <MembersRosterExportModal
@@ -3669,7 +3750,46 @@ function MembersTable({ members, locale, currency, data, spaceId, tripUsesFundCa
           onClose={() => setExportOpen(false)}
         />
       ) : null}
-      <div className="members-table">
+      {layout === "cards" ? (
+        <div className="member-cards-grid">
+          {visible.map((member) => {
+            const pos = memberPosition(member, data, spaceId);
+            const debit = pos.debit;
+            const credit = pos.credit;
+            const net = credit - debit;
+            const isActive = (member.status ?? "active") === "active";
+            return (
+              <button
+                type="button"
+                key={member.id}
+                className={`member-claim-card${!isActive ? " is-archived" : ""}`}
+                onClick={() => onOpenMember?.(member.id, debit > 0 ? "owes" : credit > 0 ? "credit" : "all")}
+              >
+                <div className="member-name">
+                  <i style={{ background: member.avatar }}>{member.display_name.slice(0, 1)}</i>
+                  <div>
+                    <strong>{member.display_name}</strong>
+                    <span>
+                      {!isActive
+                        ? (locale === "ar" ? "مؤرشف" : "Archived")
+                        : debit > 0
+                          ? (locale === "ar" ? "عليه مطالبات" : "Owes")
+                          : credit > 0
+                            ? (locale === "ar" ? "له رصيد" : "Has credit")
+                            : (locale === "ar" ? "مسوّى" : "Settled")}
+                    </span>
+                  </div>
+                </div>
+                <strong className={`claim-amount ${net > 0 ? "is-credit" : net < 0 ? "is-debit" : "is-zero"}`}>
+                  {formatMoney(net === 0 ? 0 : net, currency, locale)}
+                </strong>
+              </button>
+            );
+          })}
+          {!visible.length ? <p className="modal-note">{locale === "ar" ? "لا أعضاء مطابقون." : "No matching members."}</p> : null}
+        </div>
+      ) : null}
+      {layout === "table" ? <div className="members-table">
         <div className="table-head">
           <span>{locale === "ar" ? "العضو" : "Member"}</span>
           <span title={locale === "ar" ? "الالتزام السنوي الكامل؛ عمود عليه يحسب الأشهر المستحقة حتى اليوم" : "Full-year commitment; Owes uses months accrued to date"}>{t.goal}</span>
@@ -3836,7 +3956,7 @@ function MembersTable({ members, locale, currency, data, spaceId, tripUsesFundCa
             </div>
           );
         })}
-      </div>
+      </div> : null}
       {roleEditMember ? (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setRoleEditMember(null); }}>
           <section className="modal-card" role="dialog" aria-modal="true">
@@ -4691,7 +4811,7 @@ function TransactionHistoryModal({ data, locale, transaction, onClose }: { data:
   </Modal>;
 }
 
-function TransactionModal({ data, locale, preferredSpaceId, onClose, onSaved }: { data: DashboardData; locale: Locale; preferredSpaceId?: string; onClose: () => void; onSaved: WritePatch }) {
+function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose, onSaved }: { data: DashboardData; locale: Locale; preferredSpaceId?: string; initialKind?: "expense" | "income" | "contribution" | "reimbursement"; onClose: () => void; onSaved: WritePatch }) {
   const t = copy[locale];
   const initialSpace = preferredSpaceId && data.spaces.some((space) => space.id === preferredSpaceId)
     ? preferredSpaceId
@@ -4699,7 +4819,7 @@ function TransactionModal({ data, locale, preferredSpaceId, onClose, onSaved }: 
   const initialSpaceMeta = data.spaces.find((space) => space.id === initialSpace);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [kind, setKind] = useState(initialSpaceMeta && initialSpaceMeta.type !== "personal" ? "contribution" : "expense");
+  const [kind, setKind] = useState(initialKind ?? (initialSpaceMeta && initialSpaceMeta.type !== "personal" ? "contribution" : "expense"));
   const [spaceId, setSpaceId] = useState(initialSpace);
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
@@ -4913,7 +5033,7 @@ function TransactionModal({ data, locale, preferredSpaceId, onClose, onSaved }: 
       window.alert(caught instanceof Error ? caught.message : "SAVE_FAILED");
     } finally { setSaving(false); }
   };
-  return <Modal title={t.add} wide={Boolean(isGroupMemberPayment) || expenseSplitMode === "mixed"} className="add-txn-modal" onClose={onClose}><form className="modal-form" onSubmit={submit}><div className="segmented-control">{["expense", "income", "contribution", "reimbursement"].map((item) => <button type="button" key={item} className={kind === item ? "active" : ""} onClick={() => setKind(item)}>{t[item as keyof typeof t] as string}</button>)}</div><label><span>{t.wallet}</span><select value={spaceId} onChange={(event) => { const next = event.target.value; setSpaceId(next); setMemberId(""); const meta = data.spaces.find((item) => item.id === next); if (meta && meta.type !== "personal") setKind("contribution"); }}>{data.spaces.map((item) => <option key={item.id} value={item.id}>{nameOf(item, locale)}</option>)}</select></label><div className="form-row"><label><span>{t.amount}</span><div className="money-input"><input required min="0.01" step="0.001" type="number" value={amount} onChange={(event) => onAmountChange(event.target.value)} placeholder="0.000" /><b className="money-currency"><OmrSymbol size={14} /></b></div></label>{kind !== "contribution" && kind !== "expense" && <label><span>{t.allocation}</span><select value={allocation} onChange={(event) => setAllocation(event.target.value)}><option value="general">{t.general}</option><option value="mandatory">{t.mandatory}</option><option value="personal_reserve">{t.personalReserve}</option></select></label>}{kind === "contribution" && <label><span>{locale === "ar" ? "سياسة الزيادة" : "Surplus policy"}</span><select value={extraPolicy} onChange={(event) => setExtraPolicy(event.target.value)}><option value="advance_credit">{locale === "ar" ? "مقدّم (افتراضي)" : "Advance (default)"}</option><option value="personal_reserve">{locale === "ar" ? "فائض شخصي محمي" : "Protected personal reserve"}</option><option value="voluntary_to_fund">{locale === "ar" ? "تطوع للصندوق" : "Voluntary to common fund"}</option></select></label>}{kind === "expense" && space && space.type !== "personal" && <label><span>{locale === "ar" ? "دُفع من" : "Paid from"}</span><select value={paidFrom} onChange={(event) => { const next = event.target.value as "common_fund" | "member" | "split"; if (next === "common_fund" && txnCover && txnCover.mode !== "fund") { if (txnCover.mode === "member") { setPaidFrom("member"); setMemberId(""); return; } setPaidFrom("split"); setFundAmount(currencyMajor(txnCover.fundMinor, space?.currency ?? "OMR").toFixed(3)); setMemberPocketAmount(currencyMajor(txnCover.memberMinor, space?.currency ?? "OMR").toFixed(3)); setMemberId(""); return; } setPaidFrom(next); if (next === "common_fund") setMemberId(""); }}><option value="common_fund" disabled={Boolean(txnCover && txnCover.mode !== "fund")}>{locale === "ar" ? "صندوق الجمعية" : "Association fund"}</option><option value="member">{locale === "ar" ? "حساب عضو" : "Member account"}</option><option value="split" disabled={txnFundCashMinor <= 0}>{locale === "ar" ? "صندوق وعضو" : "Fund and member"}</option></select></label>}{kind === "expense" && space && space.type !== "personal" && <FundCashCoverBanner locale={locale} currency={space.currency} fundCashMinor={txnFundCashMinor} cover={paidFrom === "member" && txnCover?.mode === "fund" ? { mode: "fund", fundMinor: txnBillMinor, memberMinor: 0 } : txnCover} />}{kind === "expense" && paidFrom === "split" && space && space.type !== "personal" && <div className="form-row"><label><span>{locale === "ar" ? "مبلغ الصندوق" : "Fund amount"}</span><div className="money-input"><input required type="text" inputMode="decimal" autoComplete="off" value={fundAmount} onChange={(event) => { const next = applyTypedFundShare({ typed: event.target.value, totalMinor: txnBillMinor, fundCashMinor: txnFundCashMinor, currency: space.currency }); if (!next) return; setFundAmount(next.fundAmount); if (next.memberAmount != null) setMemberPocketAmount(next.memberAmount); }} onBlur={() => { const next = finalizeTypedFundShare({ typed: fundAmount, totalMinor: txnBillMinor, fundCashMinor: txnFundCashMinor, currency: space.currency }); setFundAmount(next.fundAmount); if (next.memberAmount != null) setMemberPocketAmount(next.memberAmount); }} /><b className="money-currency"><OmrSymbol size={14} /></b></div></label><label><span>{locale === "ar" ? "مبلغ حساب العضو" : "Member amount"}</span><div className="money-input"><input required type="text" inputMode="decimal" autoComplete="off" value={memberPocketAmount} onChange={(event) => setMemberPocketAmount(event.target.value.replace(/[^\d.]/g, ""))} /><b className="money-currency"><OmrSymbol size={14} /></b></div></label></div>}</div>{members.length > 0 && !(kind === "expense" && paidFrom === "common_fund") && <label><span>{kind === "contribution" || (kind === "expense" && paidFrom === "member") ? (locale === "ar" ? "العضو (مطلوب)" : "Member (required)") : (locale === "ar" ? "العضو (اختياري — للدخل يخصم من المستحق)" : "Member (optional — income applies to dues)")}</span><select required={kind === "contribution" || (kind === "expense" && (paidFrom === "member" || paidFrom === "split"))} value={memberId} onChange={(event) => setMemberId(event.target.value)}><option value="">—</option>{members.map((member) => <option key={member.id} value={member.id}>{member.display_name}{member.due_minor > member.paid_minor ? (locale === "ar" ? ` · عليه ${currencyMajor(member.due_minor - member.paid_minor, space?.currency ?? "OMR").toFixed(3)}` : ` · owes ${currencyMajor(member.due_minor - member.paid_minor, space?.currency ?? "OMR").toFixed(3)}`) : (member.paid_minor > member.due_minor ? (locale === "ar" ? ` · له مقدّم` : ` · advance`) : "")}</option>)}</select></label>}{kind === "expense" && space && space.type !== "personal" && <GroupExpenseSplitFields includeAmount={false} amount={amount} onAmountChange={onAmountChange} splitMode={expenseSplitMode} onSplitMode={(mode) => { setExpenseSplitMode(mode); if (mode === "equal") { setSharedOnEveryone(""); setRemainderMemberIds([]); } }} sharedOnEveryone={sharedOnEveryone} onSharedOnEveryone={setSharedOnEveryone} remainderMemberIds={remainderMemberIds} onRemainderMemberIds={setRemainderMemberIds} members={members} locale={locale} currency={space.currency} paidFrom={paidFrom === "common_fund" ? "common_fund" : "member"} paidByMemberId={memberId} />}{isGroupMemberPayment && selectedMember && <RemainingInvoiceGrid months={invoiceMonths} selected={selectedInvoiceIds} locale={locale} currency={space?.currency ?? "OMR"} onSelectPeriod={onSelectInvoice} />}{isGroupMemberPayment && amountNumber > 0 && <div className="modal-note split-preview"><span>{locale === "ar" ? "القاعدة: خصم الفواتير الأقدم أولاً ثم أي زيادة كمقدّم" : "Rule: clear oldest invoices first; surplus becomes advance"}</span>{allocationPreview?.allocations.map((item) => <strong key={item.installmentId}>{item.periodKey}: {(item.amountMinor / 1000).toFixed(3)}</strong>)}<strong>{locale === "ar" ? `سداد مطالبة: ${previewMandatory.toFixed(3)}` : `Toward dues: ${previewMandatory.toFixed(3)}`}</strong><strong>{locale === "ar" ? `مقدّم: ${previewSurplus.toFixed(3)}` : `Advance: ${previewSurplus.toFixed(3)}`}</strong>{remainingMajor > 0 && <span>{locale === "ar" ? `المتبقي عليه قبل العملية: ${remainingMajor.toFixed(3)}` : `Outstanding before: ${remainingMajor.toFixed(3)}`}</span>}</div>}<label><span>{locale === "ar" ? "تاريخ العملية" : "Transaction date"}</span><DateField required value={occurredOn} onChange={setOccurredOn} /></label><label><span>{t.description}</span><input required={kind !== "contribution"} value={description} onChange={(event) => setDescription(event.target.value)} placeholder={locale === "ar" ? "مثال: مساهمة أغسطس" : "e.g. August contribution"} /></label>{error && <p className="modal-error">{error}</p>}<div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>{t.cancel}</button><button className="primary-button" disabled={saving || Boolean(kind === "expense" && space && space.type !== "personal" && (((paidFrom === "split" || paidFrom === "member") && !memberId) || (paidFrom === "common_fund" && txnCover && txnCover.mode !== "fund")))}>{saving ? t.saving : t.save}</button></div></form></Modal>;
+  return <Modal title={t.add} wide={Boolean(isGroupMemberPayment) || expenseSplitMode === "mixed"} className="add-txn-modal" onClose={onClose}><form className="modal-form" onSubmit={submit}><div className="segmented-control">{(["expense", "income", "contribution", "reimbursement"] as const).map((item) => <button type="button" key={item} className={kind === item ? "active" : ""} onClick={() => setKind(item)}>{t[item as keyof typeof t] as string}</button>)}</div><label><span>{t.wallet}</span><select value={spaceId} onChange={(event) => { const next = event.target.value; setSpaceId(next); setMemberId(""); const meta = data.spaces.find((item) => item.id === next); if (meta && meta.type !== "personal") setKind("contribution"); }}>{data.spaces.map((item) => <option key={item.id} value={item.id}>{nameOf(item, locale)}</option>)}</select></label><div className="form-row"><label><span>{t.amount}</span><div className="money-input"><input required min="0.01" step="0.001" type="number" value={amount} onChange={(event) => onAmountChange(event.target.value)} placeholder="0.000" /><b className="money-currency"><OmrSymbol size={14} /></b></div></label>{kind !== "contribution" && kind !== "expense" && <label><span>{t.allocation}</span><select value={allocation} onChange={(event) => setAllocation(event.target.value)}><option value="general">{t.general}</option><option value="mandatory">{t.mandatory}</option><option value="personal_reserve">{t.personalReserve}</option></select></label>}{kind === "contribution" && <label><span>{locale === "ar" ? "سياسة الزيادة" : "Surplus policy"}</span><select value={extraPolicy} onChange={(event) => setExtraPolicy(event.target.value)}><option value="advance_credit">{locale === "ar" ? "مقدّم (افتراضي)" : "Advance (default)"}</option><option value="personal_reserve">{locale === "ar" ? "فائض شخصي محمي" : "Protected personal reserve"}</option><option value="voluntary_to_fund">{locale === "ar" ? "تطوع للصندوق" : "Voluntary to common fund"}</option></select></label>}{kind === "expense" && space && space.type !== "personal" && <label><span>{locale === "ar" ? "دُفع من" : "Paid from"}</span><select value={paidFrom} onChange={(event) => { const next = event.target.value as "common_fund" | "member" | "split"; if (next === "common_fund" && txnCover && txnCover.mode !== "fund") { if (txnCover.mode === "member") { setPaidFrom("member"); setMemberId(""); return; } setPaidFrom("split"); setFundAmount(currencyMajor(txnCover.fundMinor, space?.currency ?? "OMR").toFixed(3)); setMemberPocketAmount(currencyMajor(txnCover.memberMinor, space?.currency ?? "OMR").toFixed(3)); setMemberId(""); return; } setPaidFrom(next); if (next === "common_fund") setMemberId(""); }}><option value="common_fund" disabled={Boolean(txnCover && txnCover.mode !== "fund")}>{locale === "ar" ? "صندوق الجمعية" : "Association fund"}</option><option value="member">{locale === "ar" ? "حساب عضو" : "Member account"}</option><option value="split" disabled={txnFundCashMinor <= 0}>{locale === "ar" ? "صندوق وعضو" : "Fund and member"}</option></select></label>}{kind === "expense" && space && space.type !== "personal" && <FundCashCoverBanner locale={locale} currency={space.currency} fundCashMinor={txnFundCashMinor} cover={paidFrom === "member" && txnCover?.mode === "fund" ? { mode: "fund", fundMinor: txnBillMinor, memberMinor: 0 } : txnCover} />}{kind === "expense" && paidFrom === "split" && space && space.type !== "personal" && <div className="form-row"><label><span>{locale === "ar" ? "مبلغ الصندوق" : "Fund amount"}</span><div className="money-input"><input required type="text" inputMode="decimal" autoComplete="off" value={fundAmount} onChange={(event) => { const next = applyTypedFundShare({ typed: event.target.value, totalMinor: txnBillMinor, fundCashMinor: txnFundCashMinor, currency: space.currency }); if (!next) return; setFundAmount(next.fundAmount); if (next.memberAmount != null) setMemberPocketAmount(next.memberAmount); }} onBlur={() => { const next = finalizeTypedFundShare({ typed: fundAmount, totalMinor: txnBillMinor, fundCashMinor: txnFundCashMinor, currency: space.currency }); setFundAmount(next.fundAmount); if (next.memberAmount != null) setMemberPocketAmount(next.memberAmount); }} /><b className="money-currency"><OmrSymbol size={14} /></b></div></label><label><span>{locale === "ar" ? "مبلغ حساب العضو" : "Member amount"}</span><div className="money-input"><input required type="text" inputMode="decimal" autoComplete="off" value={memberPocketAmount} onChange={(event) => setMemberPocketAmount(event.target.value.replace(/[^\d.]/g, ""))} /><b className="money-currency"><OmrSymbol size={14} /></b></div></label></div>}</div>{members.length > 0 && !(kind === "expense" && paidFrom === "common_fund") && <label><span>{kind === "contribution" || (kind === "expense" && paidFrom === "member") ? (locale === "ar" ? "العضو (مطلوب)" : "Member (required)") : (locale === "ar" ? "العضو (اختياري — للدخل يخصم من المستحق)" : "Member (optional — income applies to dues)")}</span><select required={kind === "contribution" || (kind === "expense" && (paidFrom === "member" || paidFrom === "split"))} value={memberId} onChange={(event) => setMemberId(event.target.value)}><option value="">—</option>{members.map((member) => <option key={member.id} value={member.id}>{member.display_name}{member.due_minor > member.paid_minor ? (locale === "ar" ? ` · عليه ${currencyMajor(member.due_minor - member.paid_minor, space?.currency ?? "OMR").toFixed(3)}` : ` · owes ${currencyMajor(member.due_minor - member.paid_minor, space?.currency ?? "OMR").toFixed(3)}`) : (member.paid_minor > member.due_minor ? (locale === "ar" ? ` · له مقدّم` : ` · advance`) : "")}</option>)}</select></label>}{kind === "expense" && space && space.type !== "personal" && <GroupExpenseSplitFields includeAmount={false} amount={amount} onAmountChange={onAmountChange} splitMode={expenseSplitMode} onSplitMode={(mode) => { setExpenseSplitMode(mode); if (mode === "equal") { setSharedOnEveryone(""); setRemainderMemberIds([]); } }} sharedOnEveryone={sharedOnEveryone} onSharedOnEveryone={setSharedOnEveryone} remainderMemberIds={remainderMemberIds} onRemainderMemberIds={setRemainderMemberIds} members={members} locale={locale} currency={space.currency} paidFrom={paidFrom === "common_fund" ? "common_fund" : "member"} paidByMemberId={memberId} />}{isGroupMemberPayment && selectedMember && <RemainingInvoiceGrid months={invoiceMonths} selected={selectedInvoiceIds} locale={locale} currency={space?.currency ?? "OMR"} onSelectPeriod={onSelectInvoice} />}{isGroupMemberPayment && amountNumber > 0 && <div className="modal-note split-preview"><span>{locale === "ar" ? "القاعدة: خصم الفواتير الأقدم أولاً ثم أي زيادة كمقدّم" : "Rule: clear oldest invoices first; surplus becomes advance"}</span>{allocationPreview?.allocations.map((item) => <strong key={item.installmentId}>{item.periodKey}: {(item.amountMinor / 1000).toFixed(3)}</strong>)}<strong>{locale === "ar" ? `سداد مطالبة: ${previewMandatory.toFixed(3)}` : `Toward dues: ${previewMandatory.toFixed(3)}`}</strong><strong>{locale === "ar" ? `مقدّم: ${previewSurplus.toFixed(3)}` : `Advance: ${previewSurplus.toFixed(3)}`}</strong>{remainingMajor > 0 && <span>{locale === "ar" ? `المتبقي عليه قبل العملية: ${remainingMajor.toFixed(3)}` : `Outstanding before: ${remainingMajor.toFixed(3)}`}</span>}</div>}<label><span>{locale === "ar" ? "تاريخ العملية" : "Transaction date"}</span><DateField required value={occurredOn} onChange={setOccurredOn} /></label><label><span>{t.description}</span><input required={kind !== "contribution"} value={description} onChange={(event) => setDescription(event.target.value)} placeholder={locale === "ar" ? "مثال: مساهمة أغسطس" : "e.g. August contribution"} /></label>{error && <p className="modal-error">{error}</p>}<div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>{t.cancel}</button><button className="primary-button" disabled={saving || Boolean(kind === "expense" && space && space.type !== "personal" && (((paidFrom === "split" || paidFrom === "member") && !memberId) || (paidFrom === "common_fund" && txnCover && txnCover.mode !== "fund")))}>{saving ? t.saving : t.save}</button></div></form></Modal>;
 }
 
 function WalletModal({ data, locale, existing, defaultType = "trip", lockType = false, onClose, onSaved, onLiveData, onDeleted }: { data: DashboardData; locale: Locale; existing?: Space; defaultType?: string; lockType?: boolean; onClose: () => void; onSaved: (next: Partial<DashboardData>) => void; onLiveData?: (next: Partial<DashboardData>) => void; onDeleted?: (next: Partial<DashboardData>) => void }) {
