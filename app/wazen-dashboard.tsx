@@ -154,6 +154,7 @@ type ViewId =
   | "scheduled"
   | "subscriptions"
   | "accounts"
+  | "account"
   | "ccards"
   | "budgets"
   | "debts"
@@ -173,8 +174,9 @@ type ViewId =
   | "trip"
   | "society"
   | "reports";
+type AccountScope = "all" | string;
 const VIEW_IDS: ViewId[] = [
-  "overview", "transactions", "scheduled", "subscriptions", "accounts", "ccards", "budgets", "debts", "goals",
+  "overview", "transactions", "scheduled", "subscriptions", "accounts", "account", "ccards", "budgets", "debts", "goals",
   "charts_categories", "charts_time", "charts_future", "charts_forecasts", "calendar", "net_worth", "import_export", "options", "settings",
   "personal", "household", "groups", "trip", "society", "reports",
 ];
@@ -185,7 +187,48 @@ function normalizeViewId(value: string | null | undefined): ViewId | null {
   if (!value) return null;
   if (value === "groups") return "debts";
   if (value === "reports") return "charts_categories";
+  if (value === "personal" || value === "household" || value === "trip" || value === "society") return "account";
   return isViewId(value) ? value : null;
+}
+function filterDataByAccountScope(data: DashboardData, scope: AccountScope): DashboardData {
+  if (scope === "all") return data;
+  const spaceId = scope;
+  const tripExpenses = (data.tripExpenses ?? []).filter((row) => row.space_id === spaceId);
+  const expenseIds = new Set(tripExpenses.map((row) => row.id));
+  return {
+    ...data,
+    spaces: (data.spaces ?? []).filter((space) => space.id === spaceId),
+    members: (data.members ?? []).filter((row) => row.space_id === spaceId),
+    transactions: (data.transactions ?? []).filter((row) => row.space_id === spaceId),
+    plans: (data.plans ?? []).filter((row) => String((row as { space_id?: unknown }).space_id ?? "") === spaceId),
+    circleTurns: (data.circleTurns ?? []).filter((row) => row.space_id === spaceId),
+    tripExpenses,
+    expenseSplits: (data.expenseSplits ?? []).filter((row) => expenseIds.has(row.expense_id)),
+    settlements: (data.settlements ?? []).filter((row) => row.space_id === spaceId),
+    installments: (data.installments ?? []).filter((row) => row.space_id === spaceId),
+    periods: (data.periods ?? []).filter((row) => row.space_id === spaceId),
+    periodEvents: (data.periodEvents ?? []).filter((row) => row.space_id === spaceId),
+    personalAccounts: (data.personalAccounts ?? []).filter((row) => row.space_id === spaceId),
+    personalRules: (data.personalRules ?? []).filter((row) => row.space_id === spaceId),
+    personalOccurrences: (data.personalOccurrences ?? []).filter((row) => row.space_id === spaceId),
+    spaceHoldings: (data.spaceHoldings ?? []).filter((row) => row.space_id === spaceId),
+    familyEvents: (data.familyEvents ?? []).filter((row) => row.space_id === spaceId),
+  };
+}
+function monthSpendForSpace(data: DashboardData, space: Space, month = new Date().toISOString().slice(0, 7)) {
+  const fromTx = (data.transactions ?? [])
+    .filter((item) => isLiveTransaction(item) && item.space_id === space.id && !isPeerSettlementTransfer(item) && (item.kind === "expense" || item.kind === "reimbursement") && String(item.occurred_at).slice(0, 7) === month)
+    .reduce((sum, item) => sum + Math.abs(item.amount_minor), 0);
+  const fromTrip = (data.tripExpenses ?? [])
+    .filter((item) => item.space_id === space.id && String(item.occurred_at).slice(0, 7) === month)
+    .reduce((sum, item) => sum + Math.abs(item.amount_minor), 0);
+  if (["trip", "household", "society", "group"].includes(space.type) && fromTrip > 0) return fromTrip;
+  return fromTx;
+}
+function monthIncomeForSpace(data: DashboardData, space: Space, month = new Date().toISOString().slice(0, 7)) {
+  return (data.transactions ?? [])
+    .filter((item) => isLiveTransaction(item) && item.space_id === space.id && ["income", "contribution"].includes(item.kind) && String(item.occurred_at).slice(0, 7) === month)
+    .reduce((sum, item) => sum + item.amount_minor, 0);
 }
 
 type User = { id: string; email: string; displayName: string; avatarUrl?: string | null; bhdSub?: string | null; isDemo: boolean; role?: string | null };
@@ -265,6 +308,7 @@ const copy = {
     scheduled: "المعاملات المجدولة",
     subscriptions: "الاشتراكات",
     accounts: "الحسابات",
+    account: "الحساب",
     ccards: "بطاقات الائتمان",
     budgets: "الميزانيات",
     goals: "الأهداف",
@@ -349,6 +393,7 @@ const copy = {
     error: "تعذر تحميل البيانات. حاول مرة أخرى.",
   },
   en: {
+    account: "Account",
     greeting: "Good morning",
     subtitle: "Here is your financial picture today",
     overview: "Overview",
@@ -467,10 +512,6 @@ const chartNavItems: { id: ViewId; icon: typeof LayoutDashboard }[] = [
   { id: "charts_forecasts", icon: BarChart3 },
 ];
 const moreNavItems: { id: ViewId; icon: typeof LayoutDashboard }[] = [
-  { id: "personal", icon: WalletCards },
-  { id: "trip", icon: Plane },
-  { id: "society", icon: Users },
-  { id: "household", icon: House },
   { id: "import_export", icon: Download },
   { id: "options", icon: Palette },
 ];
@@ -1748,6 +1789,7 @@ export function WazenDashboard() {
   const [modal, setModal] = useState<"transaction" | "wallet" | "editWallet" | "invite" | "societyImport" | "tripExpense" | "circleOrder" | "withdrawSurplus" | "smartPay" | "memberDetail" | "memberProfile" | "sendReceipt" | "clonePeriod" | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [pickedSpaceId, setPickedSpaceId] = useState<Partial<Record<ViewId, string>>>({});
+  const [accountScope, setAccountScope] = useState<AccountScope>("all");
   const [activeMemberId, setActiveMemberId] = useState("");
   const [memberLedgerFocus, setMemberLedgerFocus] = useState<MemberLedgerFocus>("all");
   const [editMemberOnOpen, setEditMemberOnOpen] = useState(false);
@@ -1897,26 +1939,52 @@ export function WazenDashboard() {
       document.documentElement.dataset.accent = nextAccent;
       const urlView = new URLSearchParams(window.location.search).get("view");
       const urlSpace = new URLSearchParams(window.location.search).get("space");
+      const urlScope = new URLSearchParams(window.location.search).get("scope");
       const nextUrlView = normalizeViewId(urlView);
       if (nextUrlView) {
         setActiveView(nextUrlView);
-        if (urlSpace) setPickedSpaceId((current) => ({ ...current, [nextUrlView]: urlSpace }));
+        if (urlSpace) {
+          setPickedSpaceId((current) => ({ ...current, [nextUrlView]: urlSpace, account: urlSpace }));
+          if (nextUrlView === "account") setAccountScope(urlSpace);
+        }
+        if (urlScope === "all" || (urlScope && urlScope.length > 0)) setAccountScope(urlScope === "all" ? "all" : urlScope);
+        else if (!urlSpace) {
+          try {
+            const storedScope = window.localStorage.getItem("wazen-account-scope");
+            if (storedScope) setAccountScope(storedScope === "all" ? "all" : storedScope);
+          } catch { /* ignore */ }
+        }
       } else {
         const storedView = window.localStorage.getItem("wazen-view");
         const storedSpace = window.localStorage.getItem("wazen-space") ?? undefined;
+        const storedScope = window.localStorage.getItem("wazen-account-scope");
         const nextStored = normalizeViewId(storedView);
+        if (storedScope) setAccountScope(storedScope === "all" ? "all" : storedScope);
         if (nextStored) {
           setActiveView(nextStored);
-          if (storedSpace) setPickedSpaceId((current) => ({ ...current, [nextStored]: storedSpace }));
+          if (storedSpace) setPickedSpaceId((current) => ({ ...current, [nextStored]: storedSpace, account: storedSpace }));
           const params = new URLSearchParams();
           if (nextStored !== "overview") params.set("view", nextStored);
           if (storedSpace) params.set("space", storedSpace);
+          if (storedScope && storedScope !== "all") params.set("scope", storedScope);
           const qs = params.toString();
           router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
         }
       }
     } catch { /* ignore */ }
   }, [pathname, router]);
+
+  const persistAccountScope = (scope: AccountScope) => {
+    setAccountScope(scope);
+    try {
+      window.localStorage.setItem("wazen-account-scope", scope);
+    } catch { /* ignore */ }
+    const params = new URLSearchParams(window.location.search);
+    if (scope === "all") params.delete("scope");
+    else params.set("scope", scope);
+    const qs = params.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
 
   const persistPlace = (view: ViewId, spaceId?: string) => {
     try {
@@ -1927,6 +1995,7 @@ export function WazenDashboard() {
     const params = new URLSearchParams();
     if (view !== "overview") params.set("view", view);
     if (spaceId) params.set("space", spaceId);
+    if (accountScope !== "all" && view !== "account") params.set("scope", accountScope);
     const qs = params.toString();
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   };
@@ -2019,16 +2088,28 @@ export function WazenDashboard() {
 
   const changeView = (view: ViewId, spaceId?: string) => {
     const features = planFeaturesOf(data);
-    if (dashboardNavLocked(features, view, graceSpaceTypesOf(data), memberSpaceTypesOf(data))) {
-      showUpgradeNotice(view, t[view]);
+    const target = view === "personal" || view === "household" || view === "trip" || view === "society"
+      ? (spaceId ? "account" as ViewId : "accounts" as ViewId)
+      : view;
+    if (dashboardNavLocked(features, target, graceSpaceTypesOf(data), memberSpaceTypesOf(data))) {
+      showUpgradeNotice(target, t[target]);
       return;
     }
     startTransition(() => {
-      setActiveView(view);
+      setActiveView(target);
       setSidebarOpen(false);
-      if (spaceId) setPickedSpaceId((current) => ({ ...current, [view]: spaceId }));
+      if (spaceId) {
+        setPickedSpaceId((current) => ({ ...current, [target]: spaceId, account: spaceId }));
+        if (target === "account") setAccountScope(spaceId);
+      }
     });
-    persistPlace(view, spaceId ?? pickedSpaceId[view]);
+    persistPlace(target, spaceId ?? pickedSpaceId[target] ?? pickedSpaceId.account);
+  };
+
+  const openAccount = (spaceId: string) => {
+    setAccountScope(spaceId);
+    try { window.localStorage.setItem("wazen-account-scope", spaceId); } catch { /* ignore */ }
+    changeView("account", spaceId);
   };
 
   const acceptPendingInvite = async (inviteId: string) => {
@@ -2061,7 +2142,7 @@ export function WazenDashboard() {
       if (result.spaceId) {
         const refreshed = readDashboardCache<DashboardData>();
         const space = (refreshed?.spaces ?? []).find((item) => item.id === result.spaceId);
-        if (space) changeView(viewForSpaceType(space.type), space.id);
+        if (space) openAccount(space.id);
       }
     } catch {
       window.alert(locale === "ar" ? "تعذر قبول الدعوة." : "Could not accept the invite.");
@@ -2085,32 +2166,36 @@ export function WazenDashboard() {
   if (loading && !data) return <LoadingScreen locale={locale} />;
   if (error || !data) return <ErrorScreen message={t.error} retry={load} />;
 
-  const activeSpace = spacesForView.find((space) => space.id === pickedSpaceId[activeView]) ?? spacesForView[0];
+  const liveSpaces = (mainData ?? data).spaces.filter((space) => showArchived || (space.status ?? "active") !== "archived");
+  const ledgerSpace = liveSpaces.find((space) => space.id === (pickedSpaceId.account ?? (accountScope !== "all" ? accountScope : "")))
+    ?? liveSpaces.find((space) => space.id === pickedSpaceId[activeView])
+    ?? null;
+  const activeSpace = ledgerSpace
+    ?? spacesForView.find((space) => space.id === pickedSpaceId[activeView])
+    ?? (accountScope !== "all" ? liveSpaces.find((space) => space.id === accountScope) : null)
+    ?? liveSpaces[0]
+    ?? null;
+  const preferredTxnSpaceId = accountScope !== "all" ? accountScope : (activeSpace?.id ?? liveSpaces[0]?.id);
+  const scopedDashboard = filterDataByAccountScope(mainData ?? data, accountScope);
   const planFeatures = planFeaturesOf(data);
   const graceTypes = graceSpaceTypesOf(data);
   const memberTypes = memberSpaceTypesOf(data);
   const viewLocked = dashboardNavLocked(planFeatures, activeView, graceTypes, memberTypes);
-  const canCreateCurrentType = planAllowsSpaceType(planFeatures, walletDefaultType);
+  const canCreateCurrentType = planAllowsSpaceType(planFeatures, "personal") || planAllowsSpaceType(planFeatures, "society") || planAllowsSpaceType(planFeatures, "trip") || planAllowsSpaceType(planFeatures, "household");
   const retentionNotice = data.entitlements?.retention
     ? userGraceWarningCopy(locale, data.entitlements.retention.graceEndsAt, data.entitlements.retention.spaceCount)
     : null;
   const openNewWallet = () => {
     if (!canCreateCurrentType) {
-      showUpgradeNotice(activeView === "overview" ? "personal" : activeView, t[activeView === "overview" ? "personal" : activeView]);
+      showUpgradeNotice("accounts", t.accounts);
       return;
     }
     setModal("wallet");
   };
-  const addWalletLabel = activeView === "society"
-    ? (locale === "ar" ? "إضافة جمعية" : "Add circle")
-    : activeView === "household"
-      ? (locale === "ar" ? "إضافة محفظة منزل" : "Add household wallet")
-      : activeView === "trip"
-        ? (locale === "ar" ? "إضافة محفظة سفر" : "Add trip wallet")
-        : (locale === "ar" ? "إضافة محفظة" : "Add wallet");
+  const addWalletLabel = locale === "ar" ? "إضافة حساب" : "Add account";
 
-  const fabCanAdd = Boolean(activeSpace && canActorTxnAction(data, activeSpace, "add"))
-    || (activeView === "overview" && data.spaces.some((space) => canActorTxnAction(data, space, "add")));
+  const fabCanAdd = Boolean(preferredTxnSpaceId && data.spaces.some((space) => space.id === preferredTxnSpaceId && canActorTxnAction(data, space, "add")))
+    || data.spaces.some((space) => canActorTxnAction(data, space, "add"));
 
   return (
     <div className="app-shell fast-shell">
@@ -2121,8 +2206,14 @@ export function WazenDashboard() {
           <div className="topbar-title">
             <button type="button" className="mobile-menu" onClick={() => setSidebarOpen(true)} aria-label={locale === "ar" ? "فتح القائمة" : "Open menu"} aria-expanded={sidebarOpen}><Menu size={22} /></button>
             <div>
-              <p className="eyebrow">{activeSpace ? nameOf(activeSpace, locale) : `${t.greeting}، ${data.user.displayName.split(" ")[0]}`}</p>
-              <h1>{t[activeView]}</h1>
+              <p className="eyebrow">
+                {activeView === "account" && ledgerSpace
+                  ? (typeLabels[locale][ledgerSpace.type as keyof typeof typeLabels.ar] ?? ledgerSpace.type)
+                  : accountScope !== "all" && liveSpaces.find((space) => space.id === accountScope)
+                    ? nameOf(liveSpaces.find((space) => space.id === accountScope)!, locale)
+                    : `${t.greeting}، ${data.user.displayName.split(" ")[0]}`}
+              </p>
+              <h1>{activeView === "account" && ledgerSpace ? nameOf(ledgerSpace, locale) : t[activeView]}</h1>
             </div>
           </div>
           <div className="topbar-actions">
@@ -2209,121 +2300,118 @@ export function WazenDashboard() {
         ) : null}
 
         <div className="page-content">
-          {activeView === "overview" && (
-            <Overview data={mainData ?? data} locale={locale} totals={totals} onView={changeView} onAddWallet={openNewWallet} onTxnChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث العملية" : "Transaction updated"); }} />
-          )}
-          {viewSpaceType[activeView] && viewLocked && (
-            <UpgradeGate
+          {(activeView === "overview" || activeView === "transactions" || activeView === "calendar" || activeView === "budgets" || activeView === "goals" || activeView === "charts_categories" || activeView === "charts_time" || activeView === "charts_future" || activeView === "charts_forecasts") ? (
+            <AccountScopeBar
               locale={locale}
-              title={locale === "ar" ? "هذه المحفظة تستدعي ترقية الباقة" : "This wallet type needs a plan upgrade"}
-              text={locale === "ar" ? "باقتك الحالية لا تشمل هذا النوع. رقِّ الباقة لتفعيله مع بقية الخصائص." : "Your current plan does not include this wallet type. Upgrade to unlock it with the rest of the features."}
+              spaces={liveSpaces}
+              scope={accountScope}
+              onChange={persistAccountScope}
+            />
+          ) : null}
+          {activeView === "overview" && (
+            <Overview
+              data={scopedDashboard}
+              fullData={mainData ?? data}
+              locale={locale}
+              scope={accountScope}
+              onScope={persistAccountScope}
+              onOpenAccount={openAccount}
+              onView={changeView}
+              onAddWallet={openNewWallet}
+              onTxnChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث العملية" : "Transaction updated"); }}
             />
           )}
-          {viewSpaceType[activeView] && !viewLocked && (
-            <>
-              <div className="space-switcher space-switcher-select">
-                {spacesForView.length > 0 ? (
-                  <label className="space-picker-field">
-                    <span>{locale === "ar" ? "المحفظة النشطة" : "Active wallet"}</span>
-                    <select
-                      value={activeSpace?.id ?? ""}
-                      aria-label={locale === "ar" ? "اختر المحفظة" : "Choose wallet"}
-                      onChange={(event) => {
-                        const nextId = event.target.value;
-                        setPickedSpaceId((current) => ({ ...current, [activeView]: nextId }));
-                        persistPlace(activeView, nextId);
-                      }}
-                    >
-                      {spacesForView.map((space) => (
-                        <option key={space.id} value={space.id}>
-                          {nameOf(space, locale)}
-                          {(space.status ?? "active") === "archived"
-                            ? (locale === "ar" ? " · مؤرشفة" : " · archived")
-                            : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ) : null}
-                <div className="space-switcher-actions">
-                  <button type="button" className="secondary-button" onClick={() => setShowArchived((current) => !current)}>
-                    {showArchived ? (locale === "ar" ? "إخفاء المؤرشف" : "Hide archived") : (locale === "ar" ? "عرض المؤرشف" : "Show archived")}
-                  </button>
-                  <button type="button" className={!canCreateCurrentType ? "is-plan-locked primary-button" : "primary-button"} onClick={openNewWallet}>
-                    {canCreateCurrentType ? <Plus size={16} /> : <Lock size={16} />}
-                    {canCreateCurrentType ? addWalletLabel : (locale === "ar" ? "ترقية لإضافة محفظة" : "Upgrade to add")}
-                    {!canCreateCurrentType && <PlanLockBadge locale={locale} />}
-                  </button>
-                  {activeView === "society" ? (
-                    <button type="button" className="secondary-button" onClick={() => setModal("societyImport")}>
-                      <Upload size={16} />{locale === "ar" ? "استيراد حزمة" : "Import pack"}
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-              {!activeSpace && (
-                <article className="panel"><div className="empty-state"><WalletCards size={28} /><strong>{addWalletLabel}</strong><p>{activeView === "society" ? (locale === "ar" ? "لا توجد جمعية بعد. أنشئ جمعية جديدة أو استورد حزمة الأعضاء والمدفوعات دفعة واحدة." : "No savings circle yet. Create one or import a members-and-payments pack in one batch.") : (locale === "ar" ? "لا توجد محفظة في هذا القسم بعد." : "No wallet in this section yet.")}</p><div className="space-switcher-actions"><button className="primary-button" onClick={openNewWallet}>{canCreateCurrentType ? <Plus size={16} /> : <Lock size={16} />}{canCreateCurrentType ? addWalletLabel : (locale === "ar" ? "ترقية الباقة" : "Upgrade plan")}</button>{activeView === "society" && canCreateCurrentType ? <button type="button" className="secondary-button" onClick={() => setModal("societyImport")}><Upload size={16} />{locale === "ar" ? "استيراد حزمة" : "Import pack"}</button> : null}</div></div></article>
+          {activeView === "account" && ledgerSpace && (
+            <AccountLedger
+              space={ledgerSpace}
+              data={data}
+              locale={locale}
+              onBack={() => changeView("accounts")}
+              onAdd={() => { setTxnInitialKind(ledgerSpace.type !== "personal" ? "expense" : "expense"); setModal("transaction"); }}
+              onTxnChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث العملية" : "Transaction updated"); }}
+              advanced={(
+                <SpaceDetail
+                  space={ledgerSpace}
+                  data={data}
+                  locale={locale}
+                  onAdd={() => { setTxnInitialKind(undefined); setModal("transaction"); }}
+                  onInvite={() => setModal("invite")}
+                  onImportPack={ledgerSpace.type === "society" || ledgerSpace.type === "group" ? () => setModal("societyImport") : undefined}
+                  onEditWallet={() => setModal("editWallet")}
+                  onToggleArchived={() => setShowArchived((current) => !current)}
+                  showArchived={showArchived}
+                  onAddWallet={openNewWallet}
+                  addWalletLabel={addWalletLabel}
+                  canCreateWallet={canCreateCurrentType}
+                  onArchiveWallet={() => {
+                    const archived = (ledgerSpace.status ?? "active") === "archived";
+                    if (!window.confirm(archived ? (locale === "ar" ? "إلغاء أرشفة هذه الجمعية وإعادتها للقائمة؟" : "Unarchive this association?") : (locale === "ar" ? "أرشفة هذه المحفظة؟" : "Archive this wallet?"))) return;
+                    void apiFetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "archiveWallet", idempotencyKey: crypto.randomUUID(), spaceId: ledgerSpace.id, archived: !archived }) }).then(async (response) => {
+                      const result = await response.json() as Partial<DashboardData> & { error?: string };
+                      if (!response.ok) throw new Error(dashboardError(result.error ?? "ARCHIVE_FAILED", locale));
+                      acceptWrite(result);
+                      flash(archived ? (locale === "ar" ? "أُعيدت من الأرشيف" : "Restored") : (locale === "ar" ? "أُرشفت" : "Archived"));
+                    }).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "ARCHIVE_FAILED"));
+                  }}
+                  onTripExpense={() => { setEditingExpenseId(""); setModal("tripExpense"); }}
+                  onEditExpense={(expenseId) => { setEditingExpenseId(expenseId); setModal("tripExpense"); }}
+                  onCircleOrder={() => { if (!planHasFeature(planFeatures, "draws")) { showUpgradeNotice("draws", locale === "ar" ? "ترتيب الأدوار" : "Turn order"); return; } setModal("circleOrder"); }}
+                  onClonePeriod={() => setModal("clonePeriod")}
+                  onReopenPeriod={(periodId) => { if (window.confirm(locale === "ar" ? "إعادة فتح الفترة للتعديل؟" : "Reopen this period?")) void apiFetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "reopenAccountingPeriod", idempotencyKey: crypto.randomUUID(), spaceId: ledgerSpace.id, periodId }) }).then(async (response) => { const result = await response.json() as Partial<DashboardData> & { error?: string }; if (!response.ok) throw new Error(result.error ?? "REOPEN_FAILED"); acceptWrite(result); }).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "REOPEN_FAILED")); }}
+                  onClosePeriod={() => { if (window.confirm(locale === "ar" ? "إغلاق الفترة؟" : "Close the period?")) void apiFetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "closeAccountingPeriod", idempotencyKey: crypto.randomUUID(), spaceId: ledgerSpace.id }) }).then(async (response) => { const result = await response.json() as Partial<DashboardData> & { error?: string }; if (!response.ok) throw new Error(dashboardError(result.error ?? "CLOSE_FAILED", locale)); acceptWrite(result); }).catch((error: unknown) => window.alert(error instanceof Error ? error.message : dashboardError("CLOSE_FAILED", locale))); }}
+                  onSettle={(settlementId) => void settleReimbursement(settlementId)}
+                  onCompleteTurn={(turnId) => void completeCircleTurn(turnId)}
+                  onOpenMember={(memberId, focus) => { setActiveMemberId(memberId); setMemberLedgerFocus(focus ?? "all"); setModal("memberDetail"); }}
+                  onTxnChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث العملية" : "Transaction updated"); }}
+                />
               )}
-            </>
+            />
           )}
-          {activeSpace && !viewLocked && (
-            <SpaceDetail space={activeSpace} data={data} locale={locale} onAdd={() => { setTxnInitialKind(undefined); setModal("transaction"); }} onInvite={() => setModal("invite")} onImportPack={activeSpace.type === "society" || activeSpace.type === "group" ? () => setModal("societyImport") : undefined} onEditWallet={() => setModal("editWallet")} onToggleArchived={() => setShowArchived((current) => !current)} showArchived={showArchived} onAddWallet={openNewWallet} addWalletLabel={addWalletLabel} canCreateWallet={canCreateCurrentType} onArchiveWallet={() => {
-              const archived = (activeSpace.status ?? "active") === "archived";
-              if (!window.confirm(archived ? (locale === "ar" ? "إلغاء أرشفة هذه الجمعية وإعادتها للقائمة؟" : "Unarchive this association?") : (locale === "ar" ? "أرشفة هذه المحفظة؟ يتحقق النظام أولاً أن كل الحسابات مسوّاة وكل المبالغ مدفوعة، ثم يختمها للقراءة فقط وتختفي بياناتها من الشاشة الرئيسية. يمكن استعادتها من «عرض المؤرشف»." : "Archive this wallet? The system first checks every balance is settled and paid, then seals it read-only and hides its data from the main screens. Restore it from “show archived”."))) return;
-              void apiFetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "archiveWallet", idempotencyKey: crypto.randomUUID(), spaceId: activeSpace.id, archived: !archived }) }).then(async (response) => {
-                const result = await response.json() as Partial<DashboardData> & { error?: string };
-                if (!response.ok) throw new Error(dashboardError(result.error ?? "ARCHIVE_FAILED", locale));
-                acceptWrite(result);
-                flash(archived ? (locale === "ar" ? "أُعيدت الجمعية من الأرشيف" : "Association restored") : (locale === "ar" ? "أُرشفت الجمعية" : "Association archived"));
-              }).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "ARCHIVE_FAILED"));
-            }} onTripExpense={() => { setEditingExpenseId(""); setModal("tripExpense"); }} onEditExpense={(expenseId) => { setEditingExpenseId(expenseId); setModal("tripExpense"); }} onCircleOrder={() => { if (!planHasFeature(planFeatures, "draws")) { showUpgradeNotice("draws", locale === "ar" ? "ترتيب الأدوار" : "Turn order"); return; } setModal("circleOrder"); }} onClonePeriod={() => setModal("clonePeriod")} onReopenPeriod={(periodId) => { if (window.confirm(locale === "ar" ? "إعادة فتح الفترة للتعديل؟ ستُسجَّل باسمك كل عملية فتح أو تعديل لاحقة." : "Reopen this period for corrections? Every reopen and later edit will be logged under your name.")) void apiFetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "reopenAccountingPeriod", idempotencyKey: crypto.randomUUID(), spaceId: activeSpace.id, periodId }) }).then(async (response) => { const result = await response.json() as Partial<DashboardData> & { error?: string }; if (!response.ok) throw new Error(result.error ?? "REOPEN_FAILED"); acceptWrite(result); flash(locale === "ar" ? "أُعيد فتح الفترة. يمكنك التعديل ثم إغلاقها مجدداً." : "Period reopened. You can edit, then close it again."); }).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "REOPEN_FAILED")); }} onClosePeriod={() => { if (window.confirm(locale === "ar" ? "إغلاق الفترة؟ لن يُسمح بذلك إن بقي على الأعضاء اشتراك أو تسويات غير مسدّدة." : "Close the period? This is blocked until every member settles dues and pending shares.")) void apiFetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "closeAccountingPeriod", idempotencyKey: crypto.randomUUID(), spaceId: activeSpace.id }) }).then(async (response) => { const result = await response.json() as Partial<DashboardData> & { error?: string }; if (!response.ok) throw new Error(dashboardError(result.error ?? "CLOSE_FAILED", locale)); acceptWrite(result); flash(locale === "ar" ? "أُغلقت الفترة المحاسبية. الجمعية مستمرة حتى نهايتها." : "Accounting period closed. The association continues."); }).catch((error: unknown) => window.alert(error instanceof Error ? error.message : dashboardError("CLOSE_FAILED", locale))); }} onSettle={(settlementId) => void settleReimbursement(settlementId)} onCompleteTurn={(turnId) => void completeCircleTurn(turnId)} onOpenMember={(memberId, focus) => { setActiveMemberId(memberId); setMemberLedgerFocus(focus ?? "all"); setModal("memberDetail"); }} onTxnChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث العملية" : "Transaction updated"); }} />
+          {activeView === "account" && !ledgerSpace && (
+            <article className="panel"><div className="empty-state"><WalletCards size={28} /><strong>{locale === "ar" ? "اختر حساباً" : "Pick an account"}</strong><p>{locale === "ar" ? "لا يوجد حساب محدد. ارجع لقائمة الحسابات." : "No account selected. Go back to accounts."}</p><button type="button" className="primary-button" onClick={() => changeView("accounts")}>{locale === "ar" ? "الحسابات" : "Accounts"}</button></div></article>
           )}
           {(activeView === "groups" || activeView === "debts") && (viewLocked
             ? <UpgradeGate locale={locale} title={locale === "ar" ? "الديون تستدعي ترقية الباقة" : "Debts need a plan upgrade"} text={locale === "ar" ? "إدارة الديون والسلف للجمعيات غير مضمّنة في باقتك الحالية." : "Debts and credits for circles are not included in your current plan."} />
-            : <MembersView data={mainData ?? data} locale={locale} onInvite={() => setModal("invite")} onOpenPerson={(memberId, focus, editContact) => { setActiveMemberId(memberId); setMemberLedgerFocus(focus ?? "all"); setEditMemberOnOpen(Boolean(editContact)); setModal("memberProfile"); }} onSmartPay={(memberId) => { if (!planHasFeature(planFeatures, "smart_accountant")) { showUpgradeNotice("smart_accountant", locale === "ar" ? "المحاسب الذكي" : "Smart accountant"); return; } setActiveMemberId(memberId); setModal("smartPay"); }} onMerged={(message) => { flash(message); void load(true); }} />)}
-          {activeView === "transactions" && <TransactionsView data={mainData ?? data} locale={locale} onChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث العملية" : "Transaction updated"); }} />}
-          {activeView === "scheduled" && <FbScheduledPage data={mainData ?? data} locale={locale} />}
-          {activeView === "subscriptions" && <FbSubscriptionsPage data={mainData ?? data} locale={locale} />}
+            : <MembersView data={scopedDashboard} locale={locale} onInvite={() => setModal("invite")} onOpenPerson={(memberId, focus, editContact) => { setActiveMemberId(memberId); setMemberLedgerFocus(focus ?? "all"); setEditMemberOnOpen(Boolean(editContact)); setModal("memberProfile"); }} onSmartPay={(memberId) => { if (!planHasFeature(planFeatures, "smart_accountant")) { showUpgradeNotice("smart_accountant", locale === "ar" ? "المحاسب الذكي" : "Smart accountant"); return; } setActiveMemberId(memberId); setModal("smartPay"); }} onMerged={(message) => { flash(message); void load(true); }} />)}
+          {activeView === "transactions" && <TransactionsView data={scopedDashboard} locale={locale} onChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث العملية" : "Transaction updated"); }} />}
+          {activeView === "scheduled" && <FbScheduledPage data={scopedDashboard} locale={locale} />}
+          {activeView === "subscriptions" && <FbSubscriptionsPage data={scopedDashboard} locale={locale} />}
           {activeView === "accounts" && (
             <FbAccountsPage
               data={mainData ?? data}
               locale={locale}
               onAddWallet={openNewWallet}
-              onOpenSpace={(space) => {
-                const view = space.type === "group" || space.type === "society" ? "society" : (["personal", "household", "trip"].includes(space.type) ? space.type as ViewId : "society");
-                changeView(view, space.id);
-              }}
+              onOpenSpace={(space) => openAccount(space.id)}
+              defaultSpaceId={accountScope !== "all" ? accountScope : undefined}
+              onSetDefault={(spaceId) => persistAccountScope(spaceId)}
             />
           )}
-          {activeView === "ccards" && <FbCreditCardsPage data={mainData ?? data} locale={locale} />}
-          {activeView === "budgets" && <FbBudgetsPage data={mainData ?? data} locale={locale} />}
+          {activeView === "ccards" && <FbCreditCardsPage data={scopedDashboard} locale={locale} />}
+          {activeView === "budgets" && <FbBudgetsPage data={scopedDashboard} locale={locale} />}
           {activeView === "goals" && (
             <FbGoalsPage
-              data={mainData ?? data}
+              data={scopedDashboard}
               locale={locale}
-              onOpenSpace={(space) => {
-                const view = space.type === "group" || space.type === "society" ? "society" : (["personal", "household", "trip"].includes(space.type) ? space.type as ViewId : "society");
-                changeView(view, space.id);
-              }}
+              onOpenSpace={(space) => openAccount(space.id)}
             />
           )}
-          {activeView === "calendar" && <FbCalendarPage data={mainData ?? data} locale={locale} />}
+          {activeView === "calendar" && <FbCalendarPage data={scopedDashboard} locale={locale} />}
           {activeView === "net_worth" && <FbNetWorthPage data={mainData ?? data} locale={locale} />}
           {activeView === "charts_categories" && (viewLocked
             ? <UpgradeGate locale={locale} title={locale === "ar" ? "الرسوم تستدعي ترقية" : "Charts need upgrade"} text={locale === "ar" ? "الرسوم البيانية غير مضمّنة في باقتك." : "Charts are not on your plan."} />
-            : <FbChartsPage data={mainData ?? data} locale={locale} mode="categories" />)}
+            : <FbChartsPage data={scopedDashboard} locale={locale} mode="categories" />)}
           {activeView === "charts_time" && (viewLocked
             ? <UpgradeGate locale={locale} title={locale === "ar" ? "الرسوم تستدعي ترقية" : "Charts need upgrade"} text={locale === "ar" ? "الرسوم البيانية غير مضمّنة في باقتك." : "Charts are not on your plan."} />
-            : <FbChartsPage data={mainData ?? data} locale={locale} mode="time" />)}
+            : <FbChartsPage data={scopedDashboard} locale={locale} mode="time" />)}
           {activeView === "charts_future" && (viewLocked
             ? <UpgradeGate locale={locale} title={locale === "ar" ? "الرسوم تستدعي ترقية" : "Charts need upgrade"} text={locale === "ar" ? "الرسوم البيانية غير مضمّنة في باقتك." : "Charts are not on your plan."} />
-            : <FbChartsPage data={mainData ?? data} locale={locale} mode="future" />)}
+            : <FbChartsPage data={scopedDashboard} locale={locale} mode="future" />)}
           {activeView === "charts_forecasts" && (viewLocked
             ? <UpgradeGate locale={locale} title={locale === "ar" ? "الرسوم تستدعي ترقية" : "Charts need upgrade"} text={locale === "ar" ? "الرسوم البيانية غير مضمّنة في باقتك." : "Charts are not on your plan."} />
-            : <FbChartsPage data={mainData ?? data} locale={locale} mode="forecasts" />)}
+            : <FbChartsPage data={scopedDashboard} locale={locale} mode="forecasts" />)}
           {activeView === "reports" && (viewLocked
             ? <UpgradeGate locale={locale} title={locale === "ar" ? "التقارير تستدعي ترقية الباقة" : "Reports need a plan upgrade"} text={locale === "ar" ? "التقارير التفصيلية والتصدير غير مضمّنة في باقتك. رقِّ الباقة لتفعيلها." : "Advanced reports and exports are not on your plan. Upgrade to unlock them."} />
-            : <ReportsPanel data={mainData ?? data} locale={locale} totals={totals} />)}
+            : <ReportsPanel data={scopedDashboard} locale={locale} totals={totals} />)}
           {activeView === "import_export" && (
             <FbImportExportPage
               locale={locale}
@@ -2331,7 +2419,8 @@ export function WazenDashboard() {
               onExportJson={() => { if (!planHasFeature(planFeatures, "exports")) { goToPricing(); return; } window.location.href = "/api/platform?view=export&format=json"; }}
               onExportCsv={() => {
                 if (!planHasFeature(planFeatures, "exports")) { goToPricing(); return; }
-                const csv = [["date", "description", "kind", "amount_minor"], ...data.transactions.map((row) => [row.occurred_at, transactionName(row, locale), row.kind, String(row.amount_minor)])]
+                const rows = scopedDashboard.transactions;
+                const csv = [["date", "description", "kind", "amount_minor"], ...rows.map((row) => [row.occurred_at, transactionName(row, locale), row.kind, String(row.amount_minor)])]
                   .map((row) => row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(","))
                   .join("\n");
                 const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
@@ -2360,7 +2449,7 @@ export function WazenDashboard() {
       </main>
 
       {modal === "transaction" && (
-        <TransactionModal data={data} locale={locale} preferredSpaceId={activeSpace?.id} initialKind={txnInitialKind} onClose={() => { setModal(null); setTxnInitialKind(undefined); }} onSaved={(next, options) => {
+        <TransactionModal data={data} locale={locale} preferredSpaceId={preferredTxnSpaceId} initialKind={txnInitialKind} onClose={() => { setModal(null); setTxnInitialKind(undefined); }} onSaved={(next, options) => {
           acceptWrite(next, options);
           if (!options?.keepOpen) {
             setModal(null);
@@ -2377,7 +2466,8 @@ export function WazenDashboard() {
             title={locale === "ar" ? "إيراد / مساهمة" : "Income / contribution"}
             aria-label={locale === "ar" ? "إيراد أو مساهمة" : "Income or contribution"}
             onClick={() => {
-              setTxnInitialKind(activeSpace && activeSpace.type !== "personal" ? "contribution" : "income");
+              const space = data.spaces.find((item) => item.id === preferredTxnSpaceId);
+              setTxnInitialKind(space && space.type !== "personal" ? "contribution" : "income");
               setModal("transaction");
             }}
           >+</button>
@@ -2391,43 +2481,39 @@ export function WazenDashboard() {
         </div>
       ) : null}
       {modal === "wallet" && (
-        <WalletModal data={data} locale={locale} defaultType={walletDefaultType} lockType={activeView === "society"} onClose={() => setModal(null)} onSaved={(next) => {
+        <WalletModal data={data} locale={locale} defaultType={walletDefaultType} lockType={false} onClose={() => setModal(null)} onSaved={(next) => {
           const created = (next.spaces ?? []).find((space) => !data.spaces.some((existing) => existing.id === space.id));
-          if (created) {
-            const view = created.type === "society" || created.type === "group" ? "society" : (created.type as ViewId);
-            setPickedSpaceId((current) => ({ ...current, [view]: created.id, society: created.id }));
-            if (view !== activeView && (created.type === "society" || created.type === "group")) setActiveView("society");
-          }
           acceptWrite(next);
           setModal(null);
-          flash(locale === "ar" ? "تم إنشاء المحفظة" : "Wallet created");
+          flash(locale === "ar" ? "تم إنشاء الحساب" : "Account created");
+          if (created) openAccount(created.id);
         }} />
       )}
-      {modal === "editWallet" && activeSpace && (
-        <WalletModal data={data} locale={locale} existing={activeSpace} defaultType={activeSpace.type} lockType onClose={() => setModal(null)} onLiveData={(next) => setData({ ...data, ...next })} onDeleted={(next) => { acceptWrite(next); setModal(null); flash(locale === "ar" ? "حُذفت المحفظة" : "Wallet deleted"); }} onSaved={(next) => {
+      {modal === "editWallet" && (ledgerSpace || activeSpace) && (
+        <WalletModal data={data} locale={locale} existing={(ledgerSpace || activeSpace)!} defaultType={(ledgerSpace || activeSpace)!.type} lockType onClose={() => setModal(null)} onLiveData={(next) => setData({ ...data, ...next })} onDeleted={(next) => { acceptWrite(next); setModal(null); changeView("accounts"); flash(locale === "ar" ? "حُذف الحساب" : "Account deleted"); }} onSaved={(next) => {
           acceptWrite(next);
           setModal(null);
-          flash(activeSpace.type === "personal" ? (locale === "ar" ? "تم حفظ ضبط المحفظة" : "Wallet setup saved") : (locale === "ar" ? "تم تحديث بيانات الجمعية" : "Association details updated"));
+          flash(locale === "ar" ? "تم حفظ الحساب" : "Account saved");
         }} />
       )}
-      {modal === "invite" && <InviteModal data={data} locale={locale} preferredSpaceId={activeSpace?.id} onClose={() => setModal(null)} onDone={(message, patch) => { setModal(null); flash(message); if (patch) acceptWrite(patch, { sync: "soft" }); else acceptWrite({}, { sync: "force" }); }} onEditExisting={(memberId) => { setActiveMemberId(memberId); setMemberLedgerFocus("all"); setEditMemberOnOpen(true); setModal("memberProfile"); }} />}
+      {modal === "invite" && <InviteModal data={data} locale={locale} preferredSpaceId={(ledgerSpace || activeSpace)?.id} onClose={() => setModal(null)} onDone={(message, patch) => { setModal(null); flash(message); if (patch) acceptWrite(patch, { sync: "soft" }); else acceptWrite({}, { sync: "force" }); }} onEditExisting={(memberId) => { setActiveMemberId(memberId); setMemberLedgerFocus("all"); setEditMemberOnOpen(true); setModal("memberProfile"); }} />}
       {modal === "societyImport" && (
         <SocietyImportModal
           locale={locale}
-          preferredSpaceId={activeSpace?.type === "society" || activeSpace?.type === "group" ? activeSpace.id : undefined}
+          preferredSpaceId={(ledgerSpace || activeSpace)?.type === "society" || (ledgerSpace || activeSpace)?.type === "group" ? (ledgerSpace || activeSpace)!.id : undefined}
           onClose={() => setModal(null)}
           onDone={(message, spaceId) => {
             setModal(null);
             flash(message);
             void load(true).then(() => {
-              if (spaceId) changeView("society", spaceId);
+              if (spaceId) openAccount(spaceId);
             });
           }}
         />
       )}
-      {modal === "tripExpense" && <TripExpenseModal data={data} locale={locale} preferredSpaceId={activeSpace?.id} expenseId={editingExpenseId || undefined} onClose={() => { setModal(null); setEditingExpenseId(""); }} onSaved={(next) => { acceptWrite(next); setModal(null); setEditingExpenseId(""); flash(locale === "ar" ? "تم حفظ المصروف وتحديث الحصص" : "Expense saved and shares updated"); }} />}
-      {modal === "circleOrder" && activeSpace && <CircleOrderModal data={data} locale={locale} spaceId={activeSpace.id} onClose={() => setModal(null)} onSaved={(next) => { acceptWrite(next); setModal(null); flash(locale === "ar" ? "تم اعتماد ترتيب الأدوار" : "Turn order saved"); }} />}
-      {modal === "clonePeriod" && activeSpace && <ClonePeriodModal data={data} locale={locale} space={activeSpace} onClose={() => setModal(null)} onSaved={(next) => { acceptWrite(next); setModal(null); flash(locale === "ar" ? "فُتحت فترة / جمعية جديدة بنفس الشروط" : "A new period was opened with the same terms"); }} />}
+      {modal === "tripExpense" && <TripExpenseModal data={data} locale={locale} preferredSpaceId={(ledgerSpace || activeSpace)?.id} expenseId={editingExpenseId || undefined} onClose={() => { setModal(null); setEditingExpenseId(""); }} onSaved={(next) => { acceptWrite(next); setModal(null); setEditingExpenseId(""); flash(locale === "ar" ? "تم حفظ المصروف وتحديث الحصص" : "Expense saved and shares updated"); }} />}
+      {modal === "circleOrder" && (ledgerSpace || activeSpace) && <CircleOrderModal data={data} locale={locale} spaceId={(ledgerSpace || activeSpace)!.id} onClose={() => setModal(null)} onSaved={(next) => { acceptWrite(next); setModal(null); flash(locale === "ar" ? "تم اعتماد ترتيب الأدوار" : "Turn order saved"); }} />}
+      {modal === "clonePeriod" && (ledgerSpace || activeSpace) && <ClonePeriodModal data={data} locale={locale} space={(ledgerSpace || activeSpace)!} onClose={() => setModal(null)} onSaved={(next) => { acceptWrite(next); setModal(null); flash(locale === "ar" ? "فُتحت فترة / جمعية جديدة بنفس الشروط" : "A new period was opened with the same terms"); }} />}
       {modal === "withdrawSurplus" && <SurplusWithdrawModal data={data} locale={locale} memberId={withdrawMemberId} onClose={() => setModal(null)} onSaved={(next) => { acceptWrite(next); setModal(null); flash(locale === "ar" ? "تم صرف الفائض الشخصي" : "Personal surplus withdrawn"); }} />}
       {modal === "smartPay" && (
         <SmartAccountantModal
@@ -2615,7 +2701,7 @@ function Sidebar({ locale, active, open, entitlements, memberSpaceTypes = [], ro
               <button
                 key={id}
                 type="button"
-                className={`${active === id || (id === "debts" && active === "groups") ? "active" : ""}${locked ? " is-plan-locked" : ""}`}
+                className={`${active === id || (id === "debts" && active === "groups") || (id === "accounts" && active === "account") ? "active" : ""}${locked ? " is-plan-locked" : ""}`}
                 aria-label={locked ? `${t[id]} — ${locale === "ar" ? "يحتاج ترقية" : "needs upgrade"}` : t[id]}
                 onClick={() => {
                   if (locked) {
@@ -2625,7 +2711,7 @@ function Sidebar({ locale, active, open, entitlements, memberSpaceTypes = [], ro
                   onNavigate(id);
                 }}
               >
-                <Icon size={19} strokeWidth={active === id ? 2.2 : 1.8} /><span>{t[id]}</span>
+                <Icon size={19} strokeWidth={active === id || (id === "accounts" && active === "account") ? 2.2 : 1.8} /><span>{t[id]}</span>
                 {locked && <PlanLockBadge locale={locale} />}
               </button>
             );
@@ -2701,45 +2787,66 @@ function Sidebar({ locale, active, open, entitlements, memberSpaceTypes = [], ro
   );
 }
 
-function Overview({ data, locale, totals, onView, onAddWallet, onTxnChanged }: { data: DashboardData; locale: Locale; totals: { net: number; groups: number; personal: number; reserves: number; spend: number; income: number; remaining: number }; onView: (id: ViewId, spaceId?: string) => void; onAddWallet: () => void; onTxnChanged: WritePatch }) {
+function AccountScopeBar({ locale, spaces, scope, onChange }: { locale: Locale; spaces: Space[]; scope: AccountScope; onChange: (scope: AccountScope) => void }) {
+  return (
+    <label className="account-scope-bar">
+      <span>{locale === "ar" ? "عرض" : "Show"}</span>
+      <select value={scope} onChange={(event) => onChange(event.target.value as AccountScope)} aria-label={locale === "ar" ? "تصفية الحساب" : "Filter account"}>
+        <option value="all">{locale === "ar" ? "الكل" : "All"}</option>
+        {spaces.map((space) => (
+          <option key={space.id} value={space.id}>{nameOf(space, locale)}</option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function Overview({ data, fullData, locale, scope, onScope, onOpenAccount, onView, onAddWallet, onTxnChanged }: {
+  data: DashboardData;
+  fullData: DashboardData;
+  locale: Locale;
+  scope: AccountScope;
+  onScope: (scope: AccountScope) => void;
+  onOpenAccount: (spaceId: string) => void;
+  onView: (id: ViewId, spaceId?: string) => void;
+  onAddWallet: () => void;
+  onTxnChanged: WritePatch;
+}) {
   const t = copy[locale];
-  const openSpace = (space: Space) => {
-    const view = space.type === "group" || space.type === "society" || /جمعي|circle|association/i.test(`${space.name_ar} ${space.name_en}`)
-      ? "society" as ViewId
-      : (["personal", "household", "trip"].includes(space.type) ? space.type as ViewId : "society");
-    onView(view, space.id);
-  };
-  const monthNet = totals.income - totals.spend;
+  const spaces = data.spaces;
+  const currency = spaces[0]?.currency ?? fullData.spaces[0]?.currency ?? "OMR";
+  const month = new Date().toISOString().slice(0, 7);
+  const totalBalance = spaces.reduce((sum, space) => sum + space.balance_minor, 0);
+  const monthSpend = spaces.reduce((sum, space) => sum + monthSpendForSpace(fullData, space, month), 0);
+  const monthIncome = spaces.reduce((sum, space) => sum + monthIncomeForSpace(fullData, space, month), 0);
+  const monthNet = monthIncome - monthSpend;
 
   return (
     <div className="dashboard-stack fast-home fb-overview">
-      <article className="fb-card">
-        <h3>{locale === "ar" ? "الموجز" : "Summary"}</h3>
-        <div className="fb-summary-row">
-          <span>{locale === "ar" ? "رصيد" : "Balance"}</span>
-          <b className={totals.personal < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(totals.personal, "OMR", locale)}</b>
+      <article className="fb-card fb-accounts-total">
+        <div className="fb-card-head">
+          <h3>{locale === "ar" ? "المجموع" : "Total"}</h3>
+          <select className="fb-scope-select" value={scope} onChange={(event) => onScope(event.target.value as AccountScope)} aria-label={locale === "ar" ? "تصفية المحفظة" : "Filter wallet"}>
+            <option value="all">{locale === "ar" ? "الكل" : "All"}</option>
+            {fullData.spaces.filter((space) => (space.status ?? "active") !== "archived").map((space) => (
+              <option key={space.id} value={space.id}>{nameOf(space, locale)}</option>
+            ))}
+          </select>
         </div>
-        <div className="fb-summary-row">
-          <span>{locale === "ar" ? "الجمعيات والسفر" : "Circles & trips"}</span>
-          <b className={totals.groups < 0 ? "amount-negative" : ""}>{formatMoney(totals.groups, "OMR", locale)}</b>
-        </div>
-        <div className="fb-summary-row fb-summary-total">
-          <span>{locale === "ar" ? "العرض الإجمالي" : "Display total"}</span>
-          <b className={totals.net < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(totals.net, "OMR", locale)}</b>
-        </div>
-        <small className="fb-card-note">{locale === "ar" ? "كل محفظة منفصلة — لا خلط" : "Each wallet stays separate"}</small>
+        <b className={`fb-total-balance${totalBalance < 0 ? " amount-negative" : " amount-positive"}`}>{formatMoney(totalBalance, currency, locale)}</b>
+        <small className="fb-card-note">{locale === "ar" ? "كل حساب معزول — إيراد ومصروف ومساهمون لا يختلطون" : "Each account is isolated — income, spend, and members never mix"}</small>
       </article>
 
       <article className="fb-card">
         <h3>{locale === "ar" ? "هذا الشهر" : "This month"}</h3>
         <div className="fb-month-grid">
           <div>
-            <div className="fb-summary-row"><span className="fb-up">↑</span><b className="amount-positive">{formatMoney(totals.income, "OMR", locale)}</b></div>
-            <div className="fb-summary-row"><span className="fb-down">↓</span><b className="amount-negative">{formatMoney(totals.spend, "OMR", locale)}</b></div>
-            <div className="fb-summary-row fb-summary-total"><span /><b className={monthNet < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(monthNet, "OMR", locale)}</b></div>
+            <div className="fb-summary-row"><span className="fb-up">↑</span><b className="amount-positive">{formatMoney(monthIncome, currency, locale)}</b></div>
+            <div className="fb-summary-row"><span className="fb-down">↓</span><b className="amount-negative">{formatMoney(monthSpend, currency, locale)}</b></div>
+            <div className="fb-summary-row fb-summary-total"><span /><b className={monthNet < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(monthNet, currency, locale)}</b></div>
           </div>
           <div className="fb-donut" aria-hidden>
-            <span style={{ ["--p" as string]: `${Math.min(100, Math.round((totals.spend / Math.max(totals.income || totals.spend || 1, 1)) * 100))}%` }} />
+            <span style={{ ["--p" as string]: `${Math.min(100, Math.round((monthSpend / Math.max(monthIncome || monthSpend || 1, 1)) * 100))}%` }} />
           </div>
         </div>
       </article>
@@ -2749,12 +2856,28 @@ function Overview({ data, locale, totals, onView, onAddWallet, onTxnChanged }: {
           <h3>{locale === "ar" ? "الحسابات" : "Accounts"}</h3>
           <button type="button" className="secondary-button compact" onClick={onAddWallet}><Plus size={14} />{t.newWallet}</button>
         </div>
-        {data.spaces.length ? (
-          <div className="fast-wallet-list">
-            {data.spaces.map((space) => <WalletCard key={space.id} space={space} data={data} locale={locale} onOpen={() => openSpace(space)} />)}
+        {spaces.length ? (
+          <div className="fb-account-cards">
+            {spaces.map((space) => {
+              const spend = monthSpendForSpace(fullData, space, month);
+              const income = monthIncomeForSpace(fullData, space, month);
+              return (
+                <button type="button" key={space.id} className="fb-account-card" onClick={() => onOpenAccount(space.id)}>
+                  <header>
+                    <strong>{nameOf(space, locale)}</strong>
+                    <small>{typeLabels[locale][space.type as keyof typeof typeLabels.ar] ?? space.type}</small>
+                  </header>
+                  <b className={space.balance_minor < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(space.balance_minor, space.currency, locale)}</b>
+                  <div className="fb-account-meta">
+                    <span>{locale === "ar" ? "صرف الشهر" : "Spent"} <em className="amount-negative">{formatMoney(spend, space.currency, locale)}</em></span>
+                    <span>{locale === "ar" ? "دخل الشهر" : "In"} <em className="amount-positive">{formatMoney(income, space.currency, locale)}</em></span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         ) : (
-          <div className="empty-state"><WalletCards size={22} /><span>{locale === "ar" ? "ابدأ بإنشاء محفظتك الأولى." : "Start by creating your first wallet."}</span></div>
+          <div className="empty-state"><WalletCards size={22} /><span>{locale === "ar" ? "ابدأ بإنشاء حسابك الأول." : "Start by creating your first account."}</span></div>
         )}
       </article>
 
@@ -2765,6 +2888,77 @@ function Overview({ data, locale, totals, onView, onAddWallet, onTxnChanged }: {
         </div>
         <RecentTransactions data={data} locale={locale} onView={() => onView("transactions")} onChanged={onTxnChanged} />
       </article>
+    </div>
+  );
+}
+
+function AccountLedger({ space, data, locale, onBack, onAdd, onTxnChanged, advanced }: {
+  space: Space;
+  data: DashboardData;
+  locale: Locale;
+  onBack: () => void;
+  onAdd: () => void;
+  onTxnChanged: WritePatch;
+  advanced: ReactNode;
+}) {
+  const [monthOffset, setMonthOffset] = useState(0);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [editing, setEditing] = useState<Transaction | null>(null);
+  const cursor = new Date();
+  cursor.setDate(1);
+  cursor.setMonth(cursor.getMonth() + monthOffset);
+  const monthKey = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, "0")}`;
+  const monthLabel = cursor.toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB", { month: "long", year: "numeric" });
+  const spend = monthSpendForSpace(data, space, monthKey);
+  const income = monthIncomeForSpace(data, space, monthKey);
+  const rows = useMemo(
+    () => sortTransactionsNewest(
+      data.transactions.filter((txn) => txn.space_id === space.id && isListedTransaction(txn) && String(txn.occurred_at).slice(0, 7) === monthKey)
+    ),
+    [data.transactions, space.id, monthKey],
+  );
+
+  if (showAdvanced) {
+    return (
+      <div className="dashboard-stack account-ledger">
+        <div className="account-ledger-toolbar">
+          <button type="button" className="secondary-button" onClick={() => setShowAdvanced(false)}>{locale === "ar" ? "← دفتر الحساب" : "← Account ledger"}</button>
+        </div>
+        {advanced}
+      </div>
+    );
+  }
+
+  return (
+    <div className="dashboard-stack account-ledger">
+      <div className="account-ledger-toolbar">
+        <button type="button" className="secondary-button" onClick={onBack}>{locale === "ar" ? "← الحسابات" : "← Accounts"}</button>
+        <button type="button" className="primary-button" onClick={onAdd}><Plus size={16} />{locale === "ar" ? "عملية" : "Add"}</button>
+      </div>
+      <article className="fb-card fb-accounts-total">
+        <h3>{nameOf(space, locale)}</h3>
+        <b className={`fb-total-balance${space.balance_minor < 0 ? " amount-negative" : " amount-positive"}`}>{formatMoney(space.balance_minor, space.currency, locale)}</b>
+        <div className="fb-account-meta" style={{ marginTop: 10 }}>
+          <span>{locale === "ar" ? "دخل" : "In"} <em className="amount-positive">{formatMoney(income, space.currency, locale)}</em></span>
+          <span>{locale === "ar" ? "صرف" : "Out"} <em className="amount-negative">{formatMoney(spend, space.currency, locale)}</em></span>
+        </div>
+      </article>
+      <article className="fb-card">
+        <div className="fb-card-head">
+          <button type="button" className="icon-button" onClick={() => setMonthOffset((n) => n - 1)} aria-label="prev">‹</button>
+          <h3>{monthLabel}</h3>
+          <button type="button" className="icon-button" onClick={() => setMonthOffset((n) => n + 1)} aria-label="next">›</button>
+        </div>
+        <div className="transaction-list">
+          {rows.length ? rows.map((transaction) => (
+            <TransactionRow key={transaction.id} transaction={transaction} data={data} locale={locale} onEdit={setEditing} />
+          )) : <Empty locale={locale} />}
+        </div>
+      </article>
+      <button type="button" className="advanced-toggle" onClick={() => setShowAdvanced(true)}>
+        {locale === "ar" ? "المزيد عن هذا الحساب (أعضاء، أدوار، أدوات متقدمة)" : "More about this account (members, roles, advanced)"}
+      </button>
+      {editing && <EditTransactionModal data={data} locale={locale} transaction={editing} onClose={() => setEditing(null)} onSaved={(next) => { onTxnChanged(next); setEditing(null); }} />}
     </div>
   );
 }

@@ -125,55 +125,67 @@ export function FbAccountsPage({
   locale,
   onOpenSpace,
   onAddWallet,
+  defaultSpaceId,
+  onSetDefault,
 }: {
   data: FbDashboardSlice;
   locale: Locale;
   onOpenSpace: (space: Space) => void;
   onAddWallet: () => void;
+  defaultSpaceId?: string;
+  onSetDefault?: (spaceId: string | "all") => void;
 }) {
-  const total = data.spaces.reduce((sum, space) => sum + space.balance_minor, 0);
-  const currency = data.spaces[0]?.currency ?? "OMR";
-  const accounts = data.personalAccounts ?? [];
+  const spaces = data.spaces.filter((space) => (space.status ?? "active") !== "archived");
+  const total = spaces.reduce((sum, space) => sum + space.balance_minor, 0);
+  const currency = spaces[0]?.currency ?? "OMR";
+  const typeLabel = (type: string) => {
+    if (locale === "ar") {
+      if (type === "personal") return "شخصية";
+      if (type === "household") return "منزل";
+      if (type === "trip") return "سفر";
+      if (type === "society" || type === "group") return "جمعية";
+    }
+    return type;
+  };
   return (
-    <div className="dashboard-stack fb-page">
-      <FbCard title={locale === "ar" ? "الحسابات" : "Accounts"} actions={<button type="button" className="secondary-button compact" onClick={onAddWallet}><Plus size={14} />{locale === "ar" ? "إضافة" : "Add"}</button>}>
-        <div className="fb-summary-row fb-summary-total">
-          <span>{locale === "ar" ? "المجموع" : "Total"}</span>
-          <b className={total < 0 ? "amount-negative" : "amount-positive"}>{money(total, currency, locale)}</b>
+    <div className="dashboard-stack fb-page fb-accounts-page">
+      <article className="fb-card fb-accounts-total">
+        <div className="fb-card-head">
+          <h3>{locale === "ar" ? "المجموع" : "Total"}</h3>
+          <button type="button" className="secondary-button compact" onClick={onAddWallet}><Plus size={14} />{locale === "ar" ? "حساب" : "Account"}</button>
         </div>
-        <div className="fast-wallet-list" style={{ marginTop: 10 }}>
-          {data.spaces.map((space) => (
-            <button type="button" key={space.id} className="fast-wallet-row" onClick={() => onOpenSpace(space)}>
-              <span className="wallet-icon"><WalletCards size={18} /></span>
-              <div className="fast-wallet-copy">
-                <strong>{spaceName(space, locale)}</strong>
-                <small>{space.type}</small>
-              </div>
-              <b className={`fast-wallet-balance${space.balance_minor < 0 ? " amount-negative" : ""}`}>{money(space.balance_minor, space.currency, locale)}</b>
-            </button>
-          ))}
-        </div>
-      </FbCard>
-      {accounts.length ? (
-        <FbCard title={locale === "ar" ? "حسابات فرعية" : "Sub-accounts"}>
-          <div className="fast-wallet-list">
-            {accounts.map((account) => {
-              const space = data.spaces.find((item) => item.id === account.space_id);
-              const bal = account.balance_minor ?? account.opening_minor;
-              return (
-                <div key={account.id} className="fast-wallet-row" style={{ cursor: "default" }}>
-                  <span className="wallet-icon"><WalletCards size={18} /></span>
-                  <div className="fast-wallet-copy">
-                    <strong>{account.name}</strong>
-                    <small>{account.kind}{space ? ` · ${spaceName(space, locale)}` : ""}</small>
-                  </div>
-                  <b className={`fast-wallet-balance${bal < 0 ? " amount-negative" : ""}`}>{money(bal, space?.currency ?? currency, locale)}</b>
-                </div>
-              );
-            })}
-          </div>
-        </FbCard>
-      ) : null}
+        <b className={`fb-total-balance${total < 0 ? " amount-negative" : " amount-positive"}`}>{money(total, currency, locale)}</b>
+        <small className="fb-card-note">{locale === "ar" ? "كل جمعية/محفظة حساب منفصل — بلا خلط" : "Each circle/wallet is a separate account"}</small>
+      </article>
+      <div className="fb-account-cards">
+        {spaces.map((space) => {
+          const isDefault = defaultSpaceId === space.id;
+          return (
+            <article key={space.id} className={`fb-account-card is-static${isDefault ? " is-default" : ""}`}>
+              <button type="button" className="fb-account-card-main" onClick={() => onOpenSpace(space)}>
+                <header>
+                  <strong>{spaceName(space, locale)}</strong>
+                  <small>{typeLabel(space.type)}</small>
+                </header>
+                <b className={space.balance_minor < 0 ? "amount-negative" : "amount-positive"}>{money(space.balance_minor, space.currency, locale)}</b>
+              </button>
+              <footer className="fb-account-card-footer">
+                <label className="fb-default-toggle">
+                  <span>{locale === "ar" ? "الافتراضي" : "Default"}</span>
+                  <input
+                    type="checkbox"
+                    checked={isDefault}
+                    onChange={() => onSetDefault?.(isDefault ? "all" : space.id)}
+                  />
+                </label>
+              </footer>
+            </article>
+          );
+        })}
+        {!spaces.length ? (
+          <div className="empty-state"><WalletCards size={22} /><span>{locale === "ar" ? "لا حسابات بعد." : "No accounts yet."}</span></div>
+        ) : null}
+      </div>
     </div>
   );
 }
