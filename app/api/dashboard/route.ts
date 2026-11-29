@@ -40,7 +40,7 @@ import { forecastFamilyEvent, monthCountUntil } from "../../../lib/household-for
 import { filterSpacesByPlan } from "../../../lib/plan-features";
 import { filterSpacesForPlanAccess } from "../../../lib/plan-retention";
 import { ensureBootstrapPlatformRole } from "../../../lib/platform-role-bootstrap";
-import { reconcileMemberLedgers, writeApprovedCashBalance, voidApprovedTransaction } from "../../../lib/ledger-void";
+import { reconcileMemberLedgers, restoreVoidedTransaction, writeApprovedCashBalance, voidApprovedTransaction } from "../../../lib/ledger-void";
 import { addMonthsIso, inferHoldingDurationMonths } from "../../../lib/space-holdings";
 
 function holdingDateIso(value: string | undefined | null) {
@@ -2921,6 +2921,26 @@ export async function POST(request: Request) {
           await voidEvent.run();
         } catch { /* ledger note is optional; the void already applied */ }
       }
+    } else if (action === "restoreTransaction") {
+      const parsed = z.object({ transactionId: z.string().min(1).max(120) }).safeParse(payload);
+      if (!parsed.success) throw new ApiError(400, "INVALID_TRANSACTION");
+      const txn = await db.prepare("SELECT * FROM transactions WHERE id=?").bind(parsed.data.transactionId).first<TransactionRow>();
+      if (!txn) throw new ApiError(404, "TRANSACTION_NOT_FOUND");
+      const { assertSpaceTxnAction } = await import("../../../lib/space-role-permissions-server");
+      await assertSpaceTxnAction(db, user, txn.space_id, "delete", txn);
+      await assertPeriodWritable(db, txn.space_id, txn.occurred_at);
+      await restoreVoidedTransaction(db, txn, user.id, { via: "dashboard" });
+      try {
+        const restoreEvent = await periodWriteEvent(db, user, txn.space_id, txn.occurred_at, {
+          action: "transaction.restored",
+          entityType: "transaction",
+          entityId: txn.id,
+          summaryAr: `${user.displayName} استعاد حركة ${txn.description_ar} (${txn.amount_minor})`,
+          summaryEn: `${user.displayName} restored ${txn.description_en} (${txn.amount_minor})`,
+          metadata: { amountMinor: txn.amount_minor, kind: txn.kind },
+        });
+        await restoreEvent.run();
+      } catch { /* ledger note is optional; the restore already applied */ }
     } else if (action === "updateTransaction") {
       const parsed = z.object({
         transactionId: z.string().min(1).max(120),

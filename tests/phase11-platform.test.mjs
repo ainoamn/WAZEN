@@ -17,8 +17,11 @@ test("phase 11 Business API void, audit, surplus, write keys", () => {
   const security = fs.readFileSync(path.join(root, "app/account/security/security-client.tsx"), "utf8");
 
   assert.match(ledgerVoid, /export async function voidApprovedTransaction/);
+  assert.match(ledgerVoid, /export async function restoreVoidedTransaction/);
   assert.match(ledgerVoid, /writeApprovedCashBalance/);
   assert.match(dashboard, /from \"\.\.\/\.\.\/\.\.\/lib\/ledger-void\"/);
+  assert.match(dashboard, /restoreTransaction/);
+  assert.match(dashboard, /restoreVoidedTransaction/);
   assert.match(voidRoute, /voidApprovedTransaction/);
   assert.match(voidRoute, /export async function POST/);
   assert.match(audit, /listV1SpaceAudit/);

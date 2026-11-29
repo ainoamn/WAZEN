@@ -34,6 +34,16 @@ async function revertFundPayout(db: D1Database, txn: VoidableTransaction) {
   await rebuildSpaceTripSettlements(db, txn.space_id);
 }
 
+async function restoreFundPayout(db: D1Database, txn: VoidableTransaction, settledAt: string) {
+  if (!txn.member_id) return;
+  await db.prepare(`UPDATE settlements SET status='settled', settled_at=?
+    WHERE space_id=? AND status='pending' AND amount_minor=?
+      AND from_member_id LIKE 'space:%' AND to_member_id=?`)
+    .bind(settledAt, txn.space_id, Number(txn.amount_minor), txn.member_id)
+    .run();
+  await rebuildSpaceTripSettlements(db, txn.space_id);
+}
+
 /**
  * Cancelling either half of a posted member-to-member transfer cancels the whole transfer:
  * the sibling row is voided and the settlement returns to pending so trip balances are re-netted.
@@ -51,6 +61,25 @@ async function revertPeerTransfer(db: D1Database, txn: VoidableTransaction, reco
       AND (from_member_id=? OR to_member_id=?)
       AND from_member_id NOT LIKE 'space:%' AND to_member_id NOT LIKE 'space:%'`)
     .bind(txn.space_id, amountMinor, txn.occurred_at, txn.member_id, txn.member_id)
+    .run();
+  await rebuildSpaceTripSettlements(db, txn.space_id);
+}
+
+async function restorePeerTransfer(db: D1Database, txn: VoidableTransaction, settledAt: string) {
+  if (!txn.member_id) return;
+  const amountMinor = Number(txn.amount_minor);
+  if (txn.occurred_at) {
+    await db.prepare(`UPDATE transactions SET status='approved'
+      WHERE space_id=? AND status='voided' AND amount_minor=? AND occurred_at=? AND id<>?
+        AND ${PEER_TRANSFER_SQL("")}`)
+      .bind(txn.space_id, amountMinor, txn.occurred_at, txn.id)
+      .run();
+  }
+  await db.prepare(`UPDATE settlements SET status='settled', settled_at=?
+    WHERE space_id=? AND status='pending' AND amount_minor=?
+      AND (from_member_id=? OR to_member_id=?)
+      AND from_member_id NOT LIKE 'space:%' AND to_member_id NOT LIKE 'space:%'`)
+    .bind(settledAt, txn.space_id, amountMinor, txn.member_id, txn.member_id)
     .run();
   await rebuildSpaceTripSettlements(db, txn.space_id);
 }
@@ -234,6 +263,74 @@ export async function voidApprovedTransaction(
   try {
     await db.batch(statements);
   } catch { /* audit must not block void */ }
+  try {
+    await writeApprovedCashBalance(db, txn.space_id);
+  } catch { /* best-effort */ }
+  try {
+    await reconcileMemberLedgers(db, [txn.space_id]);
+  } catch { /* best-effort */ }
+}
+
+/** Re-post a voided transaction (not superseded edit-replacements). Re-applies cash and member ledgers. */
+export async function restoreVoidedTransaction(
+  db: D1Database,
+  txn: VoidableTransaction,
+  actorUserId: string,
+  options?: { via?: string },
+) {
+  if (txn.status === "superseded") throw new ApiError(409, "CANNOT_RESTORE_SUPERSEDED");
+  if (txn.status !== "voided") throw new ApiError(409, "TRANSACTION_NOT_VOIDED");
+  const amountMinor = Number(txn.amount_minor);
+  const createdAt = new Date().toISOString();
+  const settledAt = txn.occurred_at || createdAt;
+  const restored = await db.prepare("UPDATE transactions SET status='approved' WHERE id=? AND status='voided'").bind(txn.id).run();
+  if (!restored.meta.changes) throw new ApiError(409, "TRANSACTION_NOT_VOIDED");
+  if (txn.allocation === "extra" && txn.occurred_at) {
+    try {
+      await db.prepare(`UPDATE transactions SET status='approved'
+        WHERE space_id=? AND allocation='extra' AND amount_minor=? AND occurred_at=? AND status='voided' AND id<>?`)
+        .bind(txn.space_id, amountMinor, txn.occurred_at, txn.id)
+        .run();
+      if (txn.member_id) {
+        await db.prepare(`UPDATE settlements SET status='settled', settled_at=?
+          WHERE space_id=? AND status='pending' AND amount_minor=?
+            AND (from_member_id=? OR to_member_id=?)`)
+          .bind(settledAt, txn.space_id, amountMinor, txn.member_id, txn.member_id)
+          .run();
+      }
+    } catch { /* best-effort */ }
+  }
+  if (isPeerTransferDescription(txn.description_ar)) {
+    try {
+      await restorePeerTransfer(db, txn, settledAt);
+    } catch { /* best-effort */ }
+  } else if (isFundPayoutDescription(txn.description_ar)) {
+    try {
+      await restoreFundPayout(db, txn, settledAt);
+    } catch { /* best-effort */ }
+  }
+  const statements: D1PreparedStatement[] = [
+    prepareAudit(db, {
+      userId: actorUserId,
+      action: "transaction.restored",
+      entityType: "transaction",
+      entityId: txn.id,
+      metadata: {
+        spaceId: txn.space_id,
+        kind: txn.kind,
+        allocation: txn.allocation,
+        amountMinor,
+        via: options?.via ?? "dashboard",
+      },
+      createdAt,
+    }),
+  ];
+  try {
+    statements.push(db.prepare("UPDATE trip_expenses SET status='posted' WHERE transaction_id=? AND COALESCE(status,'posted')='voided'").bind(txn.id));
+  } catch { /* optional */ }
+  try {
+    await db.batch(statements);
+  } catch { /* audit must not block restore */ }
   try {
     await writeApprovedCashBalance(db, txn.space_id);
   } catch { /* best-effort */ }

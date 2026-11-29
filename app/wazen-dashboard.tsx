@@ -89,6 +89,7 @@ import {
   Plus,
   ReceiptText,
   Repeat2,
+  RotateCcw,
   Scale,
   ArrowLeftRight,
   Search,
@@ -1229,6 +1230,9 @@ function dashboardError(code: string, locale: Locale) {
       NOTHING_TO_MERGE: "لا توجد حسابات مكررة قابلة للدمج.",
       MERGE_CONFLICT_ACCOUNTS: "لا يمكن الدمج: حسابان مرتبطان بتسجيل دخول مختلف.",
       MERGE_CROSS_SPACE: "الدمج داخل الجمعية الواحدة فقط.",
+      TRANSACTION_NOT_VOIDED: "هذه العملية ليست ملغاة حتى تُستعاد.",
+      CANNOT_RESTORE_SUPERSEDED: "لا يمكن استعادة عملية مستبدلة بتعديل. استخدم السجل الحالي.",
+      ALREADY_VOIDED: "العملية ملغاة مسبقاً.",
     }
     : {
       INTERNAL_ERROR: "Could not complete the delete. Refresh and try again.",
@@ -1268,6 +1272,9 @@ function dashboardError(code: string, locale: Locale) {
       MEMBER_PHONE_TAKEN: "This phone number already belongs to an existing member. Phone numbers cannot be repeated in this association. To continue, edit their details.",
       NOTHING_TO_MERGE: "No mergeable duplicate accounts were found.",
       MERGE_CONFLICT_ACCOUNTS: "Cannot merge: two different signed-in accounts share this number.",
+      TRANSACTION_NOT_VOIDED: "This transaction is not voided, so it cannot be restored.",
+      CANNOT_RESTORE_SUPERSEDED: "A replaced (edited) transaction cannot be restored. Use the current row.",
+      ALREADY_VOIDED: "This transaction is already voided.",
       MERGE_CROSS_SPACE: "Merge stays inside one association.",
     };
   return table[code as keyof typeof table] ?? code;
@@ -2638,6 +2645,18 @@ function patchVoidTransaction(data: DashboardData, transaction: Transaction): Pa
   };
 }
 
+function patchRestoreTransaction(data: DashboardData, transaction: Transaction): Partial<DashboardData> {
+  const delta = txnBalanceDelta(transaction.kind, transaction.allocation, Number(transaction.amount_minor));
+  return {
+    transactions: data.transactions.map((row) => (row.id === transaction.id ? { ...row, status: "approved" } : row)),
+    spaces: data.spaces.map((space) => (
+      space.id === transaction.space_id
+        ? { ...space, balance_minor: Number(space.balance_minor) + delta }
+        : space
+    )),
+  };
+}
+
 function patchUpdatedTransaction(
   data: DashboardData,
   transaction: Transaction,
@@ -2714,15 +2733,28 @@ function RecentTransactions({ data, locale, onView, onChanged }: { data: Dashboa
       setWorking(false);
     }
   };
+  const restoreTxn = async (transaction: Transaction) => {
+    if (working) return;
+    if (!window.confirm(locale === "ar" ? "استعادة هذه العملية؟ تُعاد معتمدة ويُطبَّق أثرها على الرصيد والمدفوع." : "Restore this transaction? It becomes posted again and its balance effect is reapplied.")) return;
+    setWorking(true);
+    try {
+      const response = await apiFetch("/api/dashboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "restoreTransaction", idempotencyKey: crypto.randomUUID(), transactionId: transaction.id }) });
+      const result = await response.json() as Partial<DashboardData> & { error?: string };
+      if (!response.ok) { window.alert(dashboardError(result.error ?? "RESTORE_FAILED", locale)); return; }
+      onChanged(patchRestoreTransaction(data, transaction));
+    } finally {
+      setWorking(false);
+    }
+  };
   return <FoldWrap id="overview:recent" label={locale === "ar" ? "طي أحدث العمليات" : "Fold recent"}>
     <article className="panel list-panel"><div className="panel-heading"><h2>{t.recent}</h2><button className="text-button" onClick={onView}>{t.viewAll}<ArrowUpRight size={15} /></button></div>
-    <div className="transaction-list">{paged.rows.length ? paged.rows.map((transaction) => <TransactionRow key={transaction.id} transaction={transaction} data={data} locale={locale} onEdit={setEditing} onVoid={(txn) => void voidTxn(txn)} />) : <Empty locale={locale} />}</div>
+    <div className="transaction-list">{paged.rows.length ? paged.rows.map((transaction) => <TransactionRow key={transaction.id} transaction={transaction} data={data} locale={locale} onEdit={setEditing} onVoid={(txn) => void voidTxn(txn)} onRestore={(txn) => void restoreTxn(txn)} />) : <Empty locale={locale} />}</div>
     <TransactionPager locale={locale} page={paged.page} pages={paged.pages} size={paged.size} total={paged.total} truncated={paged.truncated} onPage={setPage} onSize={(next) => { setPageSize(next); setPage(1); }} />
     {editing && <EditTransactionModal data={data} locale={locale} transaction={editing} onClose={() => setEditing(null)} onSaved={(next) => { onChanged(next); setEditing(null); }} />}
   </article></FoldWrap>;
 }
 
-function TransactionRow({ transaction, data, locale, onEdit, onVoid }: { transaction: Transaction; data: DashboardData; locale: Locale; onEdit?: (txn: Transaction) => void; onVoid?: (txn: Transaction) => void }) {
+function TransactionRow({ transaction, data, locale, onEdit, onVoid, onRestore }: { transaction: Transaction; data: DashboardData; locale: Locale; onEdit?: (txn: Transaction) => void; onVoid?: (txn: Transaction) => void; onRestore?: (txn: Transaction) => void }) {
   const positive = ["income", "contribution"].includes(transaction.kind);
   const Icon = transaction.kind === "expense" ? ArrowUpRight : transaction.kind === "reimbursement" ? HandCoins : ArrowDownLeft;
   const space = data.spaces.find((item) => item.id === transaction.space_id);
@@ -2740,6 +2772,7 @@ function TransactionRow({ transaction, data, locale, onEdit, onVoid }: { transac
   const spaceMembers = isGroupSpace ? data.members.filter((item) => item.space_id === space.id && item.status !== "inactive") : [];
   const allowEdit = Boolean(onEdit && space && canActorTxnAction(data, space, "edit", transaction));
   const allowVoid = Boolean(onVoid && space && canActorTxnAction(data, space, "delete", transaction));
+  const allowRestore = Boolean(onRestore && space && canActorTxnAction(data, space, "delete", transaction) && transaction.status === "voided");
   const openSend = () => {
     if (!canSend) { goToPricing(); return; }
     if (!member) {
@@ -2770,6 +2803,7 @@ function TransactionRow({ transaction, data, locale, onEdit, onVoid }: { transac
       {edited && <button type="button" title={locale === "ar" ? "سجل التعديلات" : "Edit history"} onClick={() => setHistoryOpen(true)}><History size={15} /></button>}
       {allowEdit && !locked && isLiveTransaction(transaction) && <button type="button" title={locale === "ar" ? "تعديل" : "Edit"} onClick={() => onEdit?.(transaction)}><Pencil size={15} /></button>}
       {allowVoid && !locked && isLiveTransaction(transaction) && <button type="button" className="danger" title={locale === "ar" ? "إلغاء" : "Void"} onClick={() => onVoid?.(transaction)}><Trash2 size={15} /></button>}
+      {allowRestore && !locked && <button type="button" title={locale === "ar" ? "استعادة المعاملة" : "Restore transaction"} onClick={() => onRestore?.(transaction)}><RotateCcw size={15} /></button>}
     </div>
     {historyOpen && <TransactionHistoryModal data={data} locale={locale} transaction={transaction} onClose={() => setHistoryOpen(false)} />}
     {sendOpen && member && (
@@ -3807,6 +3841,24 @@ function TransactionsView({ data, locale, onChanged }: { data: DashboardData; lo
       setWorking(false);
     }
   };
+  const restoreTxn = async (transaction: Transaction) => {
+    if (!window.confirm(locale === "ar" ? "استعادة هذه العملية؟ تُعاد معتمدة ويُطبَّق أثرها على الرصيد والمدفوع." : "Restore this transaction? It becomes posted again and its balance effect is reapplied.")) return;
+    setWorking(true);
+    try {
+      const response = await apiFetch("/api/dashboard", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "restoreTransaction", idempotencyKey: crypto.randomUUID(), transactionId: transaction.id }),
+      });
+      const result = await response.json() as Partial<DashboardData> & { error?: string };
+      if (!response.ok) throw new Error(dashboardError(result.error ?? "RESTORE_FAILED", locale));
+      onChanged(patchRestoreTransaction(data, transaction));
+    } catch (caught) {
+      window.alert(caught instanceof Error ? caught.message : "RESTORE_FAILED");
+    } finally {
+      setWorking(false);
+    }
+  };
   return <div className="dashboard-stack">
     <div className="section-title"><div><h2>{t.allTransactions}</h2><p>{locale === "ar" ? "عدّل أو احذف أو أرسل إيصالاً بالبريد أو واتساب" : "Edit, void, or send a receipt by email or WhatsApp"}</p></div>
       <button className={`secondary-button${canExport ? "" : " is-plan-locked"}`} onClick={() => {
@@ -3822,7 +3874,7 @@ function TransactionsView({ data, locale, onChanged }: { data: DashboardData; lo
       <label className="search-field"><Search size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t.search} /></label>
       <div className="transaction-list dense">
         {paged.rows.map((transaction) => (
-          <TransactionRow key={transaction.id} transaction={transaction} data={data} locale={locale} onEdit={setEditing} onVoid={(txn) => { if (!working) void voidTxn(txn); }} />
+          <TransactionRow key={transaction.id} transaction={transaction} data={data} locale={locale} onEdit={setEditing} onVoid={(txn) => { if (!working) void voidTxn(txn); }} onRestore={(txn) => { if (!working) void restoreTxn(txn); }} />
         ))}
         {!paged.rows.length && <Empty locale={locale} />}
       </div>
@@ -4389,13 +4441,31 @@ function SpaceTransactionsPanel({ space, data, locale, onAdd, onTxnChanged }: { 
       setWorking(false);
     }
   };
+  const restoreTxn = async (transaction: Transaction) => {
+    if (!window.confirm(locale === "ar" ? "استعادة هذه العملية؟ تُعاد معتمدة ويُطبَّق أثرها على الرصيد والمدفوع." : "Restore this transaction? It becomes posted again and its balance effect is reapplied.")) return;
+    setWorking(true);
+    try {
+      const response = await apiFetch("/api/dashboard", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "restoreTransaction", idempotencyKey: crypto.randomUUID(), transactionId: transaction.id }),
+      });
+      const result = await response.json() as Partial<DashboardData> & { error?: string };
+      if (!response.ok) throw new Error(dashboardError(result.error ?? "RESTORE_FAILED", locale));
+      onTxnChanged(patchRestoreTransaction(data, transaction));
+    } catch (caught) {
+      window.alert(caught instanceof Error ? caught.message : "RESTORE_FAILED");
+    } finally {
+      setWorking(false);
+    }
+  };
   return <>
     <FoldWrap id={`${space.id}:transactions`} label={locale === "ar" ? "طي العمليات" : "Fold transactions"}>
     <article className="panel list-panel">
       <div className="panel-heading"><h2>{t.recent}</h2><div className="section-title-actions"><StatementPrintMenu locale={locale} locked={!canPrint} canShare={planHasFeature(planFeaturesOf(data), "whatsapp")} space={space} data={data} />{canActorTxnAction(data, space, "add") ? <button className="secondary-button" onClick={onAdd}><Plus size={15} />{t.add}</button> : null}</div></div>
       <div className="transaction-list">
         {paged.rows.length ? paged.rows.map((transaction) => (
-          <TransactionRow key={transaction.id} transaction={transaction} data={data} locale={locale} onEdit={setEditing} onVoid={(txn) => { if (!working) void voidTxn(txn); }} />
+          <TransactionRow key={transaction.id} transaction={transaction} data={data} locale={locale} onEdit={setEditing} onVoid={(txn) => { if (!working) void voidTxn(txn); }} onRestore={(txn) => { if (!working) void restoreTxn(txn); }} />
         )) : <Empty locale={locale} />}
       </div>
       <TransactionPager locale={locale} page={paged.page} pages={paged.pages} size={paged.size} total={paged.total} truncated={paged.truncated} onPage={setPage} onSize={(next) => { setPageSize(next); setPage(1); }} />
