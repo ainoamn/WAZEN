@@ -25,6 +25,7 @@ import {
   FbChartsPage,
   FbCreditCardsPage,
   FbDebtsPage,
+  FbFinanceAlerts,
   FbGoalsPage,
   FbImportExportPage,
   FbNetWorthPage,
@@ -2882,6 +2883,7 @@ function Overview({ data, fullData, locale, scope, onScope, onOpenAccount, onVie
           ))}
         </select>
       </div>
+      <FbFinanceAlerts data={data} locale={locale} />
       <article className="fb-card fb-accounts-total">
         <div className="fb-card-head">
           <h3>{locale === "ar" ? "المجموع" : "Total"}</h3>

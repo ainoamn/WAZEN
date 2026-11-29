@@ -563,6 +563,96 @@ export function FbNetWorthPage({ data, locale }: { data: FbDashboardSlice; local
   );
 }
 
+const CHART_COLORS = ["#e53935", "#fb8c00", "#43a047", "#1e88e5", "#8e24aa", "#00897b", "#6d4c41", "#3949ab", "#f4511e", "#7e57c2", "#546e7a", "#c0ca33"];
+
+function presetRange(preset: "7" | "month" | "30" | "prev") {
+  const now = new Date();
+  if (preset === "prev") {
+    const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const end = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59);
+    return { start, end };
+  }
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59);
+  const start = new Date(end);
+  if (preset === "7") start.setDate(end.getDate() - 6);
+  else if (preset === "30") start.setDate(end.getDate() - 29);
+  else start.setDate(1);
+  start.setHours(0, 0, 0, 0);
+  return { start, end };
+}
+
+function inRange(iso: string, start: Date, end: Date) {
+  const at = new Date(iso);
+  return at >= start && at <= end;
+}
+
+function regress(values: number[]) {
+  const n = values.length;
+  if (n < 2) return { slope: 0, intercept: values[0] ?? 0 };
+  const xMean = (n - 1) / 2;
+  const yMean = values.reduce((sum, value) => sum + value, 0) / n;
+  let num = 0;
+  let den = 0;
+  for (let index = 0; index < n; index += 1) {
+    num += (index - xMean) * (values[index] - yMean);
+    den += (index - xMean) ** 2;
+  }
+  const slope = den ? num / den : 0;
+  return { slope, intercept: yMean - slope * xMean };
+}
+
+export function FbFinanceAlerts({ data, locale }: { data: FbDashboardSlice; locale: Locale }) {
+  const currency = data.spaces[0]?.currency ?? "OMR";
+  const now = Date.now();
+  const alerts: Array<{ id: string; tone: "danger" | "warning" | "info"; text: string }> = [];
+  for (const space of data.spaces) {
+    if (space.balance_minor < 0) {
+      alerts.push({
+        id: `bal-${space.id}`,
+        tone: "danger",
+        text: locale === "ar"
+          ? `رصيد «${spaceName(space, locale)}» سالب: ${money(space.balance_minor, space.currency, locale)}`
+          : `“${spaceName(space, locale)}” is negative: ${money(space.balance_minor, space.currency, locale)}`,
+      });
+    }
+  }
+  for (const rule of data.personalRules ?? []) {
+    if (rule.status !== "active" || rule.kind === "income") continue;
+    const limit = rule.amount_minor || rule.total_minor;
+    if (limit > 0 && rule.paid_minor > limit) {
+      alerts.push({
+        id: `budget-${rule.id}`,
+        tone: "warning",
+        text: locale === "ar"
+          ? `تجاوزت ميزانية «${rule.name}»: ${money(rule.paid_minor, currency, locale)} من ${money(limit, currency, locale)}`
+          : `Budget “${rule.name}” is over: ${money(rule.paid_minor, currency, locale)} of ${money(limit, currency, locale)}`,
+      });
+    }
+  }
+  for (const row of data.personalOccurrences ?? []) {
+    if (row.status === "skipped" || row.status === "paid" || row.actual_minor) continue;
+    const due = new Date(row.due_at).getTime();
+    if (!Number.isFinite(due)) continue;
+    const days = Math.ceil((due - now) / 86_400_000);
+    if (days >= 0 && days <= 7) {
+      alerts.push({
+        id: `due-${row.id}`,
+        tone: "info",
+        text: locale === "ar"
+          ? `موعد «${row.rule_name || row.period_key}» خلال ${days} يوم — ${money(row.expected_minor, currency, locale)}`
+          : `“${row.rule_name || row.period_key}” is due in ${days} day(s) — ${money(row.expected_minor, currency, locale)}`,
+      });
+    }
+  }
+  if (!alerts.length) return null;
+  return (
+    <article className="fb-card fb-alerts">
+      <h3>{locale === "ar" ? "تنبيهات" : "Alerts"}</h3>
+      {alerts.slice(0, 6).map((alert) => <p key={alert.id} className={`fb-alert is-${alert.tone}`}>{alert.text}</p>)}
+    </article>
+  );
+}
+
 export function FbChartsPage({
   data,
   locale,
@@ -573,101 +663,167 @@ export function FbChartsPage({
   mode: "categories" | "time" | "future" | "forecasts";
 }) {
   const [kind, setKind] = useState<"expense" | "income" | "both">("expense");
+  const [chartType, setChartType] = useState<"pie" | "bar">("pie");
+  const [preset, setPreset] = useState<"7" | "month" | "30" | "prev">("month");
   const [periods, setPeriods] = useState(6);
+  const [timeMode, setTimeMode] = useState<"flow" | "balance">("flow");
   const currency = data.spaces[0]?.currency ?? "OMR";
-  const key = monthKey();
-  const live = data.transactions.filter((row) => isLive(row) && row.occurred_at.startsWith(key));
-  if (mode === "categories") {
-    const map = new Map<string, number>();
-    for (const txn of live.filter((row) => kind === "both" || (kind === "income" ? ["income", "contribution"].includes(row.kind) : row.kind === "expense"))) {
-      const label = txnName(txn, locale) || (locale === "ar" ? "أخرى" : "Other");
-      map.set(label, (map.get(label) ?? 0) + txn.amount_minor);
-    }
-    const rows = [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
-    const max = Math.max(1, ...rows.map((row) => row[1]));
-    return (
-      <div className="dashboard-stack fb-page">
-        <FbCard title={locale === "ar" ? "رسم بياني: الفئات" : "Charts: categories"}>
+  const range = presetRange(preset);
+  const ranged = data.transactions.filter((row) => isLive(row) && inRange(row.occurred_at, range.start, range.end));
+  const matched = ranged.filter((row) => kind === "both" || (kind === "income" ? ["income", "contribution"].includes(row.kind) : row.kind === "expense"));
+  const buckets = new Map<string, number>();
+  for (const txn of matched) {
+    const raw = txnName(txn, locale) || (locale === "ar" ? "أخرى" : "Other");
+    const label = raw.split(/[,،]/)[0]?.trim() || raw;
+    buckets.set(label, (buckets.get(label) ?? 0) + Math.abs(txn.amount_minor));
+  }
+  const slices = [...buckets.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([label, value], index) => ({
+    label,
+    value,
+    color: CHART_COLORS[index % CHART_COLORS.length],
+  }));
+  const sliceTotal = slices.reduce((sum, row) => sum + row.value, 0) || 1;
+  let cursor = 0;
+  const donut = slices.map((row) => {
+    const start = cursor;
+    cursor += (row.value / sliceTotal) * 100;
+    return `${row.color} ${start}% ${cursor}%`;
+  }).join(", ");
+  const months = Array.from({ length: 12 }, (_, index) => {
+    const date = new Date();
+    date.setDate(1);
+    date.setMonth(date.getMonth() - (11 - index));
+    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    const rows = data.transactions.filter((txn) => isLive(txn) && txn.occurred_at.startsWith(key));
+    const income = rows.filter((row) => ["income", "contribution"].includes(row.kind)).reduce((sum, row) => sum + row.amount_minor, 0);
+    const expense = rows.filter((row) => row.kind === "expense").reduce((sum, row) => sum + row.amount_minor, 0);
+    return { key, label: date.toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB", { month: "short" }), income, expense, net: income - expense };
+  });
+  const monthMax = Math.max(1, ...months.flatMap((row) => timeMode === "balance" ? [Math.abs(row.net)] : [row.income, row.expense]));
+  const history = months.map((row) => row.net);
+  const fit = regress(history);
+  const forecast = Array.from({ length: periods }, (_, index) => {
+    const at = history.length + index;
+    return { index, value: Math.round(fit.intercept + fit.slope * at) };
+  });
+  const futureMonths = Array.from({ length: periods }, (_, index) => {
+    const date = new Date();
+    date.setDate(1);
+    date.setMonth(date.getMonth() + index);
+    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    const scheduled = (data.personalOccurrences ?? [])
+      .filter((row) => row.status !== "skipped" && String(row.due_at).startsWith(key))
+      .reduce((sum, row) => sum + (row.rule_kind === "income" ? row.expected_minor : -Math.abs(row.expected_minor)), 0);
+    return { key, label: date.toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB", { month: "short" }), value: scheduled };
+  });
+  const futureMax = Math.max(1, ...futureMonths.map((row) => Math.abs(row.value)));
+  const forecastMax = Math.max(1, ...forecast.map((row) => Math.abs(row.value)));
+  const incomeSum = matched.filter((row) => ["income", "contribution"].includes(row.kind)).reduce((sum, row) => sum + row.amount_minor, 0);
+  const expenseSum = matched.filter((row) => row.kind === "expense").reduce((sum, row) => sum + row.amount_minor, 0);
+  const title = mode === "categories"
+    ? (locale === "ar" ? "رسم بياني: الفئات" : "Charts: categories")
+    : mode === "time"
+      ? (locale === "ar" ? "رسم بياني: الوقت" : "Charts: time")
+      : mode === "future"
+        ? (locale === "ar" ? "رسم بياني: المستقبل" : "Charts: future")
+        : (locale === "ar" ? "رسم بياني: التنبؤات" : "Charts: forecasts");
+  return (
+    <div className="dashboard-stack fb-page">
+      <FbFinanceAlerts data={data} locale={locale} />
+      <FbCard title={title}>
+        {mode === "categories" || mode === "time" ? (
           <div className="fb-tabs">
-            {(["expense", "income", "both"] as const).map((id) => (
-              <button key={id} type="button" className={kind === id ? "active" : ""} onClick={() => setKind(id)}>
-                {id === "expense" ? (locale === "ar" ? "مصاريف" : "Expenses") : id === "income" ? (locale === "ar" ? "إيرادات" : "Income") : (locale === "ar" ? "معاً" : "Both")}
+            {(["7", "month", "30", "prev"] as const).map((id) => (
+              <button key={id} type="button" className={preset === id ? "active" : ""} onClick={() => setPreset(id)}>
+                {id === "7" ? (locale === "ar" ? "7 أيام" : "7 days") : id === "month" ? (locale === "ar" ? "هذا الشهر" : "This month") : id === "30" ? (locale === "ar" ? "30 يوماً" : "30 days") : (locale === "ar" ? "الشهر الماضي" : "Last month")}
               </button>
             ))}
           </div>
-          <div className="fb-bar-list">
-            {rows.map(([label, value]) => (
-              <div key={label} className="fb-bar-row">
-                <span>{label}</span>
-                <div className="fb-bar-track"><i style={{ width: `${Math.round((value / max) * 100)}%` }} /></div>
-                <b className="amount-negative">{money(value, currency, locale)}</b>
-              </div>
-            ))}
-            {!rows.length ? <p className="modal-note">{locale === "ar" ? "لا بيانات." : "No data."}</p> : null}
-          </div>
-        </FbCard>
-      </div>
-    );
-  }
-  if (mode === "time") {
-    const days = Array.from({ length: 12 }, (_, index) => {
-      const date = new Date();
-      date.setUTCDate(1);
-      date.setUTCMonth(date.getUTCMonth() - (11 - index));
-      const k = date.toISOString().slice(0, 7);
-      const rows = data.transactions.filter((txn) => isLive(txn) && txn.occurred_at.startsWith(k));
-      return {
-        key: k,
-        income: rows.filter((row) => ["income", "contribution"].includes(row.kind)).reduce((sum, row) => sum + row.amount_minor, 0),
-        expense: rows.filter((row) => row.kind === "expense").reduce((sum, row) => sum + row.amount_minor, 0),
-      };
-    });
-    const max = Math.max(1, ...days.flatMap((row) => [row.income, row.expense]));
-    return (
-      <div className="dashboard-stack fb-page">
-        <FbCard title={locale === "ar" ? "رسم بياني: الوقت" : "Charts: time"}>
-          <div className="fb-bar-list">
-            {days.map((row) => (
-              <div key={row.key} className="fb-time-row">
-                <span>{row.key}</span>
-                <div className="fb-time-bars">
-                  <i className="is-in" style={{ height: `${Math.round((row.income / max) * 64)}px` }} title={money(row.income, currency, locale)} />
-                  <i className="is-out" style={{ height: `${Math.round((row.expense / max) * 64)}px` }} title={money(row.expense, currency, locale)} />
-                </div>
-              </div>
+        ) : (
+          <div className="fb-tabs">
+            {[3, 6, 12, 24].map((count) => (
+              <button key={count} type="button" className={periods === count ? "active" : ""} onClick={() => setPeriods(count)}>{count}</button>
             ))}
           </div>
-        </FbCard>
-      </div>
-    );
-  }
-  const upcoming = [...(data.personalOccurrences ?? [])]
-    .filter((row) => row.status === "due" || row.status === "upcoming" || row.status === "open" || !row.actual_minor)
-    .slice(0, periods * 4);
-  return (
-    <div className="dashboard-stack fb-page">
-      <FbCard title={mode === "future" ? (locale === "ar" ? "رسم بياني: المستقبل" : "Charts: future") : (locale === "ar" ? "رسم بياني: التنبؤات" : "Charts: forecasts")}>
-        <div className="fb-tabs">
-          {[3, 6, 12, 24].map((count) => (
-            <button key={count} type="button" className={periods === count ? "active" : ""} onClick={() => setPeriods(count)}>{count}</button>
-          ))}
-        </div>
-        <p className="modal-note">
-          {mode === "future"
-            ? (locale === "ar" ? "المعاملات المجدولة والديون القادمة." : "Scheduled transactions and upcoming dues.")
-            : (locale === "ar" ? "إسقاط بسيط من المعدّل الشهري الحالي." : "Simple projection from the current monthly average.")}
-        </p>
-        <div className="transaction-list">
-          {upcoming.map((row) => (
-            <div key={row.id} className="transaction-row">
-              <div>
-                <strong>{row.rule_name || row.period_key}</strong>
-                <small>{new Date(row.due_at).toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB")}</small>
-              </div>
-              <b>{money(row.expected_minor, currency, locale)}</b>
+        )}
+        {mode === "categories" ? (
+          <>
+            <div className="fb-tabs">
+              {(["expense", "income", "both"] as const).map((id) => (
+                <button key={id} type="button" className={kind === id ? "active" : ""} onClick={() => setKind(id)}>
+                  {id === "expense" ? (locale === "ar" ? "مصاريف" : "Expenses") : id === "income" ? (locale === "ar" ? "إيرادات" : "Income") : (locale === "ar" ? "معاً" : "Both")}
+                </button>
+              ))}
             </div>
-          ))}
-          {!upcoming.length ? <p className="modal-note">{locale === "ar" ? "لا تنبؤات متاحة." : "No forecast rows."}</p> : null}
+            <div className="fb-tabs">
+              <button type="button" className={chartType === "pie" ? "active" : ""} onClick={() => setChartType("pie")}>{locale === "ar" ? "مخطط دائري" : "Pie"}</button>
+              <button type="button" className={chartType === "bar" ? "active" : ""} onClick={() => setChartType("bar")}>{locale === "ar" ? "مخطط عمودي" : "Bars"}</button>
+            </div>
+            {chartType === "pie" && slices.length ? <div className="fb-donut" style={{ background: `conic-gradient(${donut})` }} /> : null}
+            <div className="fb-bar-list">
+              {slices.map((row) => (
+                <div key={row.label} className="fb-bar-row">
+                  <span><i className="fb-swatch" style={{ background: row.color }} />{row.label}</span>
+                  {chartType === "bar" ? <div className="fb-bar-track"><i style={{ width: `${Math.round((row.value / sliceTotal) * 100)}%`, background: row.color }} /></div> : <span>{Math.round((row.value / sliceTotal) * 100)}%</span>}
+                  <b>{money(row.value, currency, locale)}</b>
+                </div>
+              ))}
+              {!slices.length ? <p className="modal-note">{locale === "ar" ? "لا بيانات في هذه الفترة." : "No data in this range."}</p> : null}
+            </div>
+          </>
+        ) : null}
+        {mode === "time" ? (
+          <>
+            <div className="fb-tabs">
+              <button type="button" className={timeMode === "flow" ? "active" : ""} onClick={() => setTimeMode("flow")}>{locale === "ar" ? "إيرادات / مصاريف" : "Income / expenses"}</button>
+              <button type="button" className={timeMode === "balance" ? "active" : ""} onClick={() => setTimeMode("balance")}>{locale === "ar" ? "صافي" : "Net"}</button>
+            </div>
+            <div className="fb-col-chart">
+              {months.map((row) => (
+                <div key={row.key} className="fb-col">
+                  <div className="fb-col-pair">
+                    {timeMode === "flow" ? (
+                      <>
+                        <i className="is-in" style={{ height: `${Math.round((row.income / monthMax) * 120)}px` }} title={money(row.income, currency, locale)} />
+                        <i className="is-out" style={{ height: `${Math.round((row.expense / monthMax) * 120)}px` }} title={money(row.expense, currency, locale)} />
+                      </>
+                    ) : <i className={row.net < 0 ? "is-out" : "is-in"} style={{ height: `${Math.round((Math.abs(row.net) / monthMax) * 120)}px` }} title={money(row.net, currency, locale)} />}
+                  </div>
+                  <small>{row.label}</small>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : null}
+        {mode === "future" ? (
+          <div className="fb-col-chart">
+            {futureMonths.map((row) => (
+              <div key={row.key} className="fb-col">
+                <div className="fb-col-pair">
+                  <i className={row.value < 0 ? "is-out" : "is-in"} style={{ height: `${Math.round((Math.abs(row.value) / futureMax) * 120)}px` }} title={money(row.value, currency, locale)} />
+                </div>
+                <small>{row.label}</small>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        {mode === "forecasts" ? (
+          <div className="fb-col-chart">
+            {forecast.map((row) => (
+              <div key={row.index} className="fb-col">
+                <div className="fb-col-pair">
+                  <i className={row.value < 0 ? "is-out" : "is-in"} style={{ height: `${Math.round((Math.abs(row.value) / forecastMax) * 120)}px` }} title={money(row.value, currency, locale)} />
+                </div>
+                <small>+{row.index + 1}</small>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        <div className="fb-stats">
+          <div><span>{locale === "ar" ? "العدد" : "Count"}</span><b>{mode === "categories" ? matched.length : months.length}</b></div>
+          <div><span>{locale === "ar" ? "الإيرادات" : "Income"}</span><b className="amount-positive">{money(incomeSum, currency, locale)}</b></div>
+          <div><span>{locale === "ar" ? "المصاريف" : "Expenses"}</span><b className="amount-negative">{money(expenseSum, currency, locale)}</b></div>
+          <div><span>{locale === "ar" ? "الصافي" : "Net"}</span><b className={incomeSum - expenseSum < 0 ? "amount-negative" : "amount-positive"}>{money(incomeSum - expenseSum, currency, locale)}</b></div>
         </div>
       </FbCard>
     </div>
