@@ -5444,8 +5444,6 @@ function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose
   const [description, setDescription] = useState("");
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState<Array<{ id: string; categoryId: string; amount: string }>>([{ id: "line-1", categoryId: "", amount: "" }]);
-  const [pickerFor, setPickerFor] = useState<string | null>(null);
-  const [categoryQuery, setCategoryQuery] = useState("");
   const [occurredTime, setOccurredTime] = useState(() => new Date().toTimeString().slice(0, 5));
   const [scheduled, setScheduled] = useState(false);
   const [repeatEvery, setRepeatEvery] = useState("1");
@@ -5557,7 +5555,6 @@ function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose
     setIsSubscription(false);
   };
   const categoryKind = kind === "expense" || kind === "reimbursement" ? "expense" : "income";
-  const categoryChoices = FB_CATEGORIES.filter((item) => item.kind === categoryKind && (`${item.ar} ${item.en}`).includes(categoryQuery.trim()));
   const applyLines = (next: Array<{ id: string; categoryId: string; amount: string }>) => {
     setLines(next);
     const names = next.map((line) => FB_CATEGORIES.find((item) => item.id === line.categoryId)).filter(Boolean).map((item) => locale === "ar" ? item!.ar : item!.en);
@@ -5733,34 +5730,25 @@ function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose
             <div className="fb-split-line" key={line.id}>
               {lines.length > 1 ? <button type="button" className="fb-line-remove" onClick={() => applyLines(lines.filter((item) => item.id !== line.id))}>−</button> : <span />}
               <input inputMode="decimal" value={line.amount} placeholder={locale === "ar" ? "القيمة" : "Amount"} onChange={(event) => applyLines(lines.map((item) => item.id === line.id ? { ...item, amount: event.target.value.replace(/[^\d.]/g, "") } : item))} />
-              <button type="button" className="fb-category-pick" onClick={() => { setPickerFor(line.id); setCategoryQuery(""); }}>
-                {Icon ? <i style={{ background: selected?.color }}><Icon size={16} /></i> : <i />}
-                <span>{selected ? (locale === "ar" ? selected.ar : selected.en) : (locale === "ar" ? "تحديد الفئة" : "Choose category")}</span>
-              </button>
+              <label className="fb-cat-drop">
+                {Icon ? <i className="fb-cat-icon" style={{ background: selected?.color }}><Icon size={16} /></i> : null}
+                <select
+                  aria-label={locale === "ar" ? "تحديد الفئة" : "Choose category"}
+                  value={line.categoryId}
+                  onChange={(event) => applyLines(lines.map((item) => item.id === line.id ? { ...item, categoryId: event.target.value } : item))}
+                >
+                  <option value="">{locale === "ar" ? "تحديد الفئة" : "Choose category"}</option>
+                  {FB_CATEGORIES.filter((item) => item.kind === categoryKind).map((item) => (
+                    <option key={item.id} value={item.id}>{locale === "ar" ? item.ar : item.en}</option>
+                  ))}
+                </select>
+              </label>
             </div>
           );
         })}
         <button type="button" className={`fb-line-add is-${categoryKind}`} onClick={() => applyLines([...lines, { id: crypto.randomUUID(), categoryId: "", amount: "" }])}>+</button>
         <div className="fb-split-total"><span>{locale === "ar" ? "المجموع:" : "Total:"}</span><b>{formatMoney(Math.round(Number(amount || 0) * 1000), space?.currency ?? "OMR", locale)}</b></div>
       </div>
-      {pickerFor ? (
-        <div className="fb-category-sheet">
-          <strong>{locale === "ar" ? "تحديد الفئة" : "Choose category"}</strong>
-          <label className="fb-ledger-search"><Search size={16} /><input value={categoryQuery} onChange={(event) => setCategoryQuery(event.target.value)} placeholder={locale === "ar" ? "بحث" : "Search"} /></label>
-          <div className="fb-category-list">
-            {categoryChoices.map((item) => {
-              const Icon = item.icon;
-              return (
-                <button type="button" key={item.id} onClick={() => { applyLines(lines.map((line) => line.id === pickerFor ? { ...line, categoryId: item.id } : line)); setPickerFor(null); }}>
-                  <i style={{ background: item.color }}><Icon size={16} /></i>
-                  <span>{locale === "ar" ? item.ar : item.en}</span>
-                </button>
-              );
-            })}
-          </div>
-          <button type="button" className="secondary-button" onClick={() => setPickerFor(null)}>{locale === "ar" ? "إغلاق" : "Close"}</button>
-        </div>
-      ) : null}
       <div>
         <span className="fb-field-label">{locale === "ar" ? "الحساب" : "Account"}</span>
         <button type="button" className="fb-account-current" onClick={() => setAccountOpen((open) => !open)}>

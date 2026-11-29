@@ -3293,8 +3293,8 @@ html[data-theme="dark"] .fb-debt-actions button { background: rgba(255,255,255,.
 .fb-cal-cell.is-selected { outline: 2px solid var(--fast-blue); background: #e8eaf6; }
 .fb-cal-cell b { font-size: 12px; }
 .fb-cal-cell small { font-size: 10px; direction: ltr; unicode-bidi: plaintext; }
-.fb-donut { position: relative; width: 200px; height: 200px; margin: 12px auto; border-radius: 50%; }
-.fb-donut::after { content: ""; position: absolute; inset: 58px; background: #fff; border-radius: 50%; }
+.fb-chart-donut { position: relative; width: min(200px, 70vw); height: min(200px, 70vw); margin: 12px auto; border-radius: 50%; }
+.fb-chart-donut::after { content: ""; position: absolute; inset: 28%; background: #fff; border-radius: 50%; }
 .fb-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-inline-end: 6px; }
 .fb-col-chart { display: flex; align-items: flex-end; gap: 8px; min-height: 160px; overflow-x: auto; padding: 12px 4px 0; }
 .fb-col { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 36px; }
@@ -3558,7 +3558,9 @@ html[data-theme="dark"] .app-shell.fast-shell .panel.transaction-table-panel { b
 .fb-ledger-copy { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .fb-cat-icon, .fb-category-pick i, .fb-category-list i { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: #fff; flex: 0 0 32px; }
 .fb-split-lines { display: grid; gap: 8px; }
-.fb-split-line { display: grid; grid-template-columns: 28px 1fr 1.2fr; gap: 8px; align-items: center; }
+.fb-split-line { display: grid; grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1.2fr); gap: 8px; align-items: center; }
+.fb-cat-drop { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; border-bottom: 1px solid #e0e0e0; }
+.fb-cat-drop select { flex: 1; min-width: 0; width: 100%; height: 42px; border: 0; background: transparent; font: inherit; font-size: 14px; color: #212121; }
 .fb-split-line input, .fb-when input[type="time"] { height: 42px; border: 0; border-bottom: 1px solid #e0e0e0; background: transparent; font: inherit; }
 .fb-category-pick, .fb-account-current, .fb-account-menu button, .fb-category-list button { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; text-align: start; font: inherit; cursor: pointer; min-height: 42px; }
 .fb-line-add, .fb-line-remove { width: 28px; height: 28px; border-radius: 50%; border: 0; color: #fff; cursor: pointer; }
@@ -3720,4 +3722,25 @@ details.fb-card summary { cursor: pointer; font-weight: 700; }
 .app-shell.fast-shell .fb-account-card,
 .app-shell.fast-shell .fb-accounts-total {
   background: #fff;
+}
+@media (max-width: 720px) {
+  .app-shell.fast-shell .page-content { padding: 10px 10px calc(96px + env(safe-area-inset-bottom, 0px)); }
+  .app-shell.fast-shell .topbar-title h1 { max-width: 42vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fb-stats { grid-template-columns: 1fr 1fr; }
+  .fb-tabs { overflow-x: auto; }
+  .fb-tabs button { flex: 1 0 auto; min-width: 72px; padding: 8px 10px; font-size: 13px; white-space: nowrap; }
+  .fb-split-line { grid-template-columns: minmax(0, 1fr); }
+  .fb-split-line .fb-line-remove { justify-self: start; }
+  .fb-when, .fb-split-total, .fb-add-actions, .account-scope-bar, .fb-overview-head { flex-wrap: wrap; }
+  .fb-overview-head select, .account-scope-bar select, .fb-scope-select { width: 100%; max-width: 100%; }
+  .fb-goal-body { grid-template-columns: 1fr; }
+  .fb-account-cards { grid-template-columns: 1fr; }
+  .fb-txn-line strong, .fb-txn-line small { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .fb-budget-amounts, .fb-summary-row { flex-wrap: wrap; }
+  .fb-cat-drop select { font-size: 16px; height: 48px; }
+  .app-shell.fast-shell .fb-add-actions { display: grid; grid-template-columns: 1fr; }
+  .app-shell.fast-shell .fb-add-actions .primary-button,
+  .app-shell.fast-shell .fb-add-actions .secondary-button { width: 100%; min-height: 48px; }
+  .fb-col { min-width: 28px; }
+  .sidebar-child { padding-inline-start: 28px !important; }
 }

@@ -759,7 +759,7 @@ export function FbChartsPage({
               <button type="button" className={chartType === "pie" ? "active" : ""} onClick={() => setChartType("pie")}>{locale === "ar" ? "مخطط دائري" : "Pie"}</button>
               <button type="button" className={chartType === "bar" ? "active" : ""} onClick={() => setChartType("bar")}>{locale === "ar" ? "مخطط عمودي" : "Bars"}</button>
             </div>
-            {chartType === "pie" && slices.length ? <div className="fb-donut" style={{ background: `conic-gradient(${donut})` }} /> : null}
+            {chartType === "pie" && slices.length ? <div className="fb-chart-donut" style={{ background: `conic-gradient(${donut})` }} /> : null}
             <div className="fb-bar-list">
               {slices.map((row) => (
                 <div key={row.label} className="fb-bar-row">
