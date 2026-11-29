@@ -190,6 +190,44 @@ export function FbAccountsPage({
   );
 }
 
+export function FbDebtsPage({ data, locale }: { data: FbDashboardSlice; locale: Locale }) {
+  const currency = data.spaces[0]?.currency ?? "OMR";
+  const rows = data.members
+    .map((member) => {
+      const remain = member.due_minor - member.paid_minor;
+      const base = Math.max(member.due_minor, member.paid_minor, 1);
+      const progress = Math.min(100, Math.round((member.paid_minor / base) * 100));
+      return { member, remain, progress };
+    })
+    .filter((row) => row.remain !== 0 || row.member.due_minor > 0);
+  const total = rows.reduce((sum, row) => sum + row.remain, 0);
+  return (
+    <div className="dashboard-stack fb-page">
+      {rows.map((row) => (
+        <article key={row.member.id} className="fb-debt-card">
+          <header>
+            <strong>{row.remain >= 0
+              ? (locale === "ar" ? `دين: ${row.member.display_name} ➜ الحساب` : `Debt: ${row.member.display_name} → account`)
+              : (locale === "ar" ? `سلف: الحساب ➜ ${row.member.display_name}` : `Credit: account → ${row.member.display_name}`)}</strong>
+            <span>{row.progress}%</span>
+          </header>
+          <div className="fb-debt-progress"><span style={{ width: `${row.progress}%` }} /></div>
+          <div className="fb-budget-amounts">
+            <span>{money(0, currency, locale)}</span>
+            <b>{money(row.member.paid_minor, currency, locale)}</b>
+            <b>{money(row.member.due_minor, currency, locale)}</b>
+          </div>
+          <p className="fb-debt-remain">{locale === "ar" ? "المبلغ المتبقي:" : "Remaining:"} <strong>{money(Math.abs(row.remain), currency, locale)}</strong></p>
+        </article>
+      ))}
+      {!rows.length ? <p className="modal-note">{locale === "ar" ? "لا ديون أو سلف ظاهرة." : "No debts or credits yet."}</p> : null}
+      <div className="fb-ledger-total">
+        <b>{locale === "ar" ? "المبلغ المتبقي (المجموع):" : "Remaining (total):"} {money(-Math.abs(total), currency, locale)}</b>
+      </div>
+    </div>
+  );
+}
+
 export function FbCreditCardsPage({ data, locale }: { data: FbDashboardSlice; locale: Locale }) {
   const cards = (data.personalAccounts ?? []).filter((account) => /card|credit|بطاقة/i.test(`${account.kind} ${account.name}`));
   const due = cards.reduce((sum, account) => sum + Math.min(0, account.balance_minor ?? account.opening_minor), 0);
@@ -209,9 +247,11 @@ export function FbCreditCardsPage({ data, locale }: { data: FbDashboardSlice; lo
                 <strong>{card.name}</strong>
                 <small>{card.kind}</small>
               </header>
+              <small>{new Date(new Date().getFullYear(), new Date().getMonth(), 1).toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB")} — {new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB")}</small>
               <p className={`fb-debt-remain${bal < 0 ? " is-debit" : ""}`}>
-                {locale === "ar" ? "المبلغ المستحق:" : "Due:"} <strong>{money(bal, currency, locale)}</strong>
+                {locale === "ar" ? "المبلغ المستحق:" : "Amount due:"} <strong>{money(Math.abs(Math.min(0, bal)), currency, locale)}</strong>
               </p>
+              <b className={bal < 0 ? "amount-negative" : "amount-positive"}>{money(bal, currency, locale)}</b>
             </div>
           );
         }) : (
@@ -230,8 +270,10 @@ export function FbSubscriptionsPage({ data, locale }: { data: FbDashboardSlice; 
     <div className="dashboard-stack fb-page">
       <FbCard title={locale === "ar" ? "الاشتراكات" : "Subscriptions"}>
         <div className="fb-summary-row"><span>{locale === "ar" ? "رقم" : "Count"}</span><b>{rules.length}</b></div>
+        <div className="fb-summary-row"><span>{locale === "ar" ? "الأيام الـ 30 القادمة" : "Next 30 days"}</span><b className="amount-negative">{money(-Math.abs(month), currency, locale)}</b></div>
         <div className="fb-summary-row"><span>{locale === "ar" ? "المتوسط الشهري" : "Monthly average"}</span><b className="amount-negative">{money(-Math.abs(month), currency, locale)}</b></div>
         <div className="fb-summary-row fb-summary-total"><span>{locale === "ar" ? "الأيام الـ 365 القادمة" : "Next 365 days"}</span><b className="amount-negative">{money(-Math.abs(month) * 12, currency, locale)}</b></div>
+        <p className="modal-note">{locale === "ar" ? "الاشتراكات تستند إلى المعاملات المجدولة." : "Subscriptions come from scheduled transactions."}</p>
       </FbCard>
       {rules.map((rule) => {
         const progress = rule.total_minor > 0 ? Math.min(100, Math.round((rule.paid_minor / rule.total_minor) * 100)) : 0;
@@ -260,7 +302,14 @@ export function FbScheduledPage({ data, locale }: { data: FbDashboardSlice; loca
     .sort((a, b) => String(a.due_at).localeCompare(String(b.due_at)))
     .slice(0, 80);
   const currency = data.spaces[0]?.currency ?? "OMR";
-  const total = rows.reduce((sum, row) => sum + (row.rule_kind === "income" ? row.expected_minor : -Math.abs(row.expected_minor)), 0);
+  const signed = (row: PersonalOccurrence) => row.rule_kind === "income" ? row.expected_minor : -Math.abs(row.expected_minor);
+  const thisKey = monthKey();
+  const nextDate = new Date();
+  nextDate.setUTCMonth(nextDate.getUTCMonth() + 1);
+  const nextKey = nextDate.toISOString().slice(0, 7);
+  const total = rows.reduce((sum, row) => sum + signed(row), 0);
+  const thisMonth = rows.filter((row) => String(row.due_at).startsWith(thisKey)).reduce((sum, row) => sum + signed(row), 0);
+  const nextMonth = rows.filter((row) => String(row.due_at).startsWith(nextKey)).reduce((sum, row) => sum + signed(row), 0);
   return (
     <div className="dashboard-stack fb-page">
       <article className="fb-card fb-ledger-card">
@@ -284,6 +333,8 @@ export function FbScheduledPage({ data, locale }: { data: FbDashboardSlice; loca
           })}
           {!rows.length ? <p className="modal-note">{locale === "ar" ? "لا معاملات مجدولة." : "No scheduled items."}</p> : null}
         </div>
+        <div className="fb-ledger-total"><span>{locale === "ar" ? "هذا الشهر" : "This month"}</span><b className={thisMonth < 0 ? "amount-negative" : "amount-positive"}>{money(thisMonth, currency, locale)}</b></div>
+        <div className="fb-ledger-total"><span>{locale === "ar" ? "الشهر القادم" : "Next month"}</span><b className={nextMonth < 0 ? "amount-negative" : "amount-positive"}>{money(nextMonth, currency, locale)}</b></div>
       </article>
     </div>
   );
@@ -385,6 +436,7 @@ export function FbGoalsPage({ data, locale, onOpenSpace }: { data: FbDashboardSl
                 <span>{money(Math.max(0, space.balance_minor), space.currency, locale)}</span>
                 <b>{money(space.goal_minor, space.currency, locale)}</b>
               </div>
+              <p>{locale === "ar" ? "المبلغ المراد الوصول إليه" : "Target"} <strong>{money(space.goal_minor, space.currency, locale)}</strong></p>
               <p className="fb-debt-remain">
                 {progress >= 100
                   ? (locale === "ar" ? "تم تحقيق الهدف!" : "Goal reached!")
@@ -451,6 +503,8 @@ export function FbCalendarPage({ data, locale }: { data: FbDashboardSlice; local
         </div>
       </FbCard>
       <FbCard title={locale === "ar" ? `يوم ${selected}` : `Day ${selected}`}>
+        <div className="fb-summary-row"><span>{locale === "ar" ? "الإيرادات" : "Income"}</span><b className="amount-positive">{money(dayTxns.filter((row) => ["income", "contribution"].includes(row.kind)).reduce((sum, row) => sum + row.amount_minor, 0), currency, locale)}</b></div>
+        <div className="fb-summary-row"><span>{locale === "ar" ? "المصاريف" : "Expenses"}</span><b className="amount-negative">{money(-dayTxns.filter((row) => row.kind === "expense").reduce((sum, row) => sum + row.amount_minor, 0), currency, locale)}</b></div>
         <div className="transaction-list">
           {dayTxns.map((txn) => {
             const space = data.spaces.find((item) => item.id === txn.space_id);
@@ -515,12 +569,14 @@ export function FbChartsPage({
   locale: Locale;
   mode: "categories" | "time" | "future" | "forecasts";
 }) {
+  const [kind, setKind] = useState<"expense" | "income" | "both">("expense");
+  const [periods, setPeriods] = useState(6);
   const currency = data.spaces[0]?.currency ?? "OMR";
   const key = monthKey();
   const live = data.transactions.filter((row) => isLive(row) && row.occurred_at.startsWith(key));
   if (mode === "categories") {
     const map = new Map<string, number>();
-    for (const txn of live.filter((row) => row.kind === "expense")) {
+    for (const txn of live.filter((row) => kind === "both" || (kind === "income" ? ["income", "contribution"].includes(row.kind) : row.kind === "expense"))) {
       const label = txnName(txn, locale) || (locale === "ar" ? "أخرى" : "Other");
       map.set(label, (map.get(label) ?? 0) + txn.amount_minor);
     }
@@ -529,7 +585,13 @@ export function FbChartsPage({
     return (
       <div className="dashboard-stack fb-page">
         <FbCard title={locale === "ar" ? "رسم بياني: الفئات" : "Charts: categories"}>
-          <p className="modal-note">{locale === "ar" ? "مصاريف هذا الشهر حسب الوصف/الفئة." : "This month’s expenses by description/category."}</p>
+          <div className="fb-tabs">
+            {(["expense", "income", "both"] as const).map((id) => (
+              <button key={id} type="button" className={kind === id ? "active" : ""} onClick={() => setKind(id)}>
+                {id === "expense" ? (locale === "ar" ? "مصاريف" : "Expenses") : id === "income" ? (locale === "ar" ? "إيرادات" : "Income") : (locale === "ar" ? "معاً" : "Both")}
+              </button>
+            ))}
+          </div>
           <div className="fb-bar-list">
             {rows.map(([label, value]) => (
               <div key={label} className="fb-bar-row">
@@ -578,10 +640,15 @@ export function FbChartsPage({
   }
   const upcoming = [...(data.personalOccurrences ?? [])]
     .filter((row) => row.status === "due" || row.status === "upcoming" || row.status === "open" || !row.actual_minor)
-    .slice(0, 40);
+    .slice(0, periods * 4);
   return (
     <div className="dashboard-stack fb-page">
       <FbCard title={mode === "future" ? (locale === "ar" ? "رسم بياني: المستقبل" : "Charts: future") : (locale === "ar" ? "رسم بياني: التنبؤات" : "Charts: forecasts")}>
+        <div className="fb-tabs">
+          {[3, 6, 12, 24].map((count) => (
+            <button key={count} type="button" className={periods === count ? "active" : ""} onClick={() => setPeriods(count)}>{count}</button>
+          ))}
+        </div>
         <p className="modal-note">
           {mode === "future"
             ? (locale === "ar" ? "المعاملات المجدولة والديون القادمة." : "Scheduled transactions and upcoming dues.")
@@ -619,17 +686,30 @@ export function FbImportExportPage({
 }) {
   return (
     <div className="dashboard-stack fb-page">
-      <FbCard title={locale === "ar" ? "استيراد / تصدير" : "Import / Export"}>
-        <div className="section-title-actions wrap">
-          <button type="button" className="primary-button" disabled={!canExport} onClick={onExportJson}><Download size={16} />{locale === "ar" ? "تصدير JSON" : "Export JSON"}</button>
-          <button type="button" className="secondary-button" disabled={!canExport} onClick={onExportCsv}><Download size={16} />{locale === "ar" ? "تصدير CSV" : "Export CSV"}</button>
-          <label className="secondary-button" style={{ cursor: canExport ? "pointer" : "not-allowed" }}>
-            <Upload size={16} />{locale === "ar" ? "استيراد CSV" : "Import CSV"}
-            <input type="file" accept=".csv,text/csv" hidden disabled={!canExport} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; onImportCsv(file); }} />
-          </label>
-        </div>
-        {!canExport ? <p className="modal-note">{locale === "ar" ? "التصدير يحتاج ترقية الباقة." : "Export needs a plan upgrade."}</p> : null}
+      <FbCard title={locale === "ar" ? "إنشاء ملف - PDF" : "Create PDF"}>
+        <p className="modal-note">{locale === "ar" ? "تقرير المعاملات والحسابات للطباعة." : "Printable report of transactions and accounts."}</p>
+        <button type="button" className="primary-button" onClick={() => window.print()}><Download size={16} />{locale === "ar" ? "تصدير إلى ملف PDF" : "Export PDF"}</button>
       </FbCard>
+      <FbCard title={locale === "ar" ? "تصدير إلى ملف CSV" : "Export CSV"}>
+        <div className="section-title-actions wrap">
+          <button type="button" className="primary-button" disabled={!canExport} onClick={onExportCsv}><Download size={16} />{locale === "ar" ? "تصدير إلى ملف CSV" : "Export CSV"}</button>
+          <button type="button" className="secondary-button" disabled={!canExport} onClick={onExportJson}><Download size={16} />JSON</button>
+        </div>
+      </FbCard>
+      <FbCard title={locale === "ar" ? "استيراد ملف CSV/XLS" : "Import CSV/XLS"}>
+        <label className="secondary-button" style={{ cursor: canExport ? "pointer" : "not-allowed" }}>
+          <Upload size={16} />{locale === "ar" ? "استيراد ملف CSV/XLS" : "Import CSV/XLS"}
+          <input type="file" accept=".csv,.xls,.xlsx,text/csv" hidden disabled={!canExport} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; onImportCsv(file); }} />
+        </label>
+      </FbCard>
+      <FbCard title={locale === "ar" ? "تسوية الحسابات المصرفية" : "Bank reconciliation"}>
+        <p className="modal-note">{locale === "ar" ? "قارن المعاملات المحفوظة مع ملف CSV/XLS المستورد." : "Compare saved transactions with an imported CSV/XLS file."}</p>
+        <label className="secondary-button" style={{ cursor: canExport ? "pointer" : "not-allowed" }}>
+          <Upload size={16} />{locale === "ar" ? "مقارنة المعاملات" : "Compare transactions"}
+          <input type="file" accept=".csv,.xls,.xlsx,text/csv" hidden disabled={!canExport} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; onImportCsv(file); }} />
+        </label>
+      </FbCard>
+      {!canExport ? <p className="modal-note">{locale === "ar" ? "التصدير يحتاج ترقية الباقة." : "Export needs a plan upgrade."}</p> : null}
     </div>
   );
 }

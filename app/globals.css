@@ -3543,6 +3543,17 @@ html[data-theme="dark"] .app-shell.fast-shell .panel.transaction-table-panel { b
 .fb-budget-card header span { color: #2196f3; font-weight: 700; }
 .fb-budget-card small, .fb-budget-card p { color: #757575; font-size: 12px; margin: 0; }
 .fb-budget-amounts b, .fb-budget-amounts span { direction: ltr; unicode-bidi: plaintext; font-size: 13px; }
+.sidebar-item { display: contents; }
+.sidebar-child { padding-inline-start: 42px !important; min-height: 40px; }
+.fb-menu-row, .fb-cat-row { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: transparent; text-align: start; font: inherit; padding: 10px 4px; cursor: pointer; border-bottom: 1px solid #f3f3f3; }
+.fb-menu-row > button { border: 0; background: transparent; font: inherit; display: flex; flex: 1; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; }
+.fb-tabs { display: flex; gap: 0; border-bottom: 1px solid #e0e0e0; margin-bottom: 8px; }
+.fb-tabs button { flex: 1; min-height: 40px; border: 0; background: transparent; font: inherit; color: #616161; cursor: pointer; border-bottom: 2px solid transparent; }
+.fb-tabs button.active { color: #2196f3; border-bottom-color: #2196f3; font-weight: 700; }
+details.fb-card { padding: 12px 16px; }
+details.fb-card summary { cursor: pointer; font-weight: 700; }
+.fb-cat-group { display: grid; gap: 8px; }
+.fb-template-form { display: grid; gap: 8px; }
 .fb-overview-head {
   display: flex;
   align-items: end;

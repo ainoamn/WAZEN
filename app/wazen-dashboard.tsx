@@ -24,6 +24,7 @@ import {
   FbCalendarPage,
   FbChartsPage,
   FbCreditCardsPage,
+  FbDebtsPage,
   FbGoalsPage,
   FbImportExportPage,
   FbNetWorthPage,
@@ -176,6 +177,8 @@ type ViewId =
   | "net_worth"
   | "import_export"
   | "options"
+  | "category_admin"
+  | "txn_templates"
   | "settings"
   | "personal"
   | "household"
@@ -186,7 +189,7 @@ type ViewId =
 type AccountScope = "all" | string;
 const VIEW_IDS: ViewId[] = [
   "overview", "transactions", "scheduled", "subscriptions", "accounts", "account", "ccards", "budgets", "debts", "goals",
-  "charts_categories", "charts_time", "charts_future", "charts_forecasts", "calendar", "net_worth", "import_export", "options", "settings",
+  "charts_categories", "charts_time", "charts_future", "charts_forecasts", "calendar", "net_worth", "import_export", "options", "category_admin", "txn_templates", "settings",
   "personal", "household", "groups", "trip", "society", "reports",
 ];
 function isViewId(value: string | null | undefined): value is ViewId {
@@ -329,6 +332,8 @@ const copy = {
     net_worth: "صافي الثروة",
     import_export: "استيراد/تصدير",
     options: "خيارات",
+    category_admin: "إدارة الفئات",
+    txn_templates: "قوالب المعاملة",
     reports: "التقارير",
     settings: "إعدادات",
     logout: "تسجيل الخروج",
@@ -427,6 +432,8 @@ const copy = {
     net_worth: "Net worth",
     import_export: "Import / Export",
     options: "Options",
+    category_admin: "Manage categories",
+    txn_templates: "Transaction templates",
     reports: "Reports",
     settings: "Settings",
     logout: "Sign out",
@@ -505,7 +512,6 @@ const primaryNavItems: { id: ViewId; icon: typeof LayoutDashboard }[] = [
   { id: "overview", icon: LayoutDashboard },
   { id: "transactions", icon: ReceiptText },
   { id: "scheduled", icon: Clock3 },
-  { id: "subscriptions", icon: Repeat2 },
   { id: "accounts", icon: WalletCards },
   { id: "ccards", icon: CreditCard },
   { id: "budgets", icon: PiggyBank },
@@ -522,7 +528,10 @@ const chartNavItems: { id: ViewId; icon: typeof LayoutDashboard }[] = [
 ];
 const moreNavItems: { id: ViewId; icon: typeof LayoutDashboard }[] = [
   { id: "import_export", icon: Download },
-  { id: "options", icon: Palette },
+];
+const optionNavItems: { id: ViewId; icon: typeof LayoutDashboard }[] = [
+  { id: "category_admin", icon: Palette },
+  { id: "txn_templates", icon: Sparkles },
 ];
 const navItems = [...primaryNavItems, ...chartNavItems, ...moreNavItems];
 
@@ -2381,7 +2390,13 @@ export function WazenDashboard() {
           )}
           {(activeView === "groups" || activeView === "debts") && (viewLocked
             ? <UpgradeGate locale={locale} title={locale === "ar" ? "الديون تستدعي ترقية الباقة" : "Debts need a plan upgrade"} text={locale === "ar" ? "إدارة الديون والسلف للجمعيات غير مضمّنة في باقتك الحالية." : "Debts and credits for circles are not included in your current plan."} />
-            : <MembersView data={scopedDashboard} locale={locale} onInvite={() => setModal("invite")} onOpenPerson={(memberId, focus, editContact) => { setActiveMemberId(memberId); setMemberLedgerFocus(focus ?? "all"); setEditMemberOnOpen(Boolean(editContact)); setModal("memberProfile"); }} onSmartPay={(memberId) => { if (!planHasFeature(planFeatures, "smart_accountant")) { showUpgradeNotice("smart_accountant", locale === "ar" ? "المحاسب الذكي" : "Smart accountant"); return; } setActiveMemberId(memberId); setModal("smartPay"); }} onMerged={(message) => { flash(message); void load(true); }} />)}
+            : <div className="dashboard-stack fb-page">
+                <FbDebtsPage data={scopedDashboard} locale={locale} />
+                <details className="fb-card">
+                  <summary>{locale === "ar" ? "سجل الأعضاء والمستحقات" : "Member ledger"}</summary>
+                  <MembersView data={scopedDashboard} locale={locale} onInvite={() => setModal("invite")} onOpenPerson={(memberId, focus, editContact) => { setActiveMemberId(memberId); setMemberLedgerFocus(focus ?? "all"); setEditMemberOnOpen(Boolean(editContact)); setModal("memberProfile"); }} onSmartPay={(memberId) => { if (!planHasFeature(planFeatures, "smart_accountant")) { showUpgradeNotice("smart_accountant", locale === "ar" ? "المحاسب الذكي" : "Smart accountant"); return; } setActiveMemberId(memberId); setModal("smartPay"); }} onMerged={(message) => { flash(message); void load(true); }} />
+                </details>
+              </div>)}
           {activeView === "transactions" && <TransactionsView data={scopedDashboard} locale={locale} onChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث العملية" : "Transaction updated"); }} />}
           {activeView === "scheduled" && <FbScheduledPage data={scopedDashboard} locale={locale} />}
           {activeView === "subscriptions" && <FbSubscriptionsPage data={scopedDashboard} locale={locale} />}
@@ -2444,15 +2459,24 @@ export function WazenDashboard() {
             />
           )}
           {activeView === "options" && (
-            <FbOptionsPage
-              locale={locale}
-              theme={theme}
-              accent={accent}
-              onToggleTheme={toggleTheme}
-              onAccent={(id) => { if (isAccentId(id)) applyAccent(id); }}
-              accentOptions={ACCENTS}
-            />
+            <div className="dashboard-stack fb-page">
+              <article className="fb-card">
+                <h3>{locale === "ar" ? "خيارات" : "Options"}</h3>
+                <button type="button" className="fb-menu-row" onClick={() => changeView("category_admin")}><Palette size={18} /><span>{locale === "ar" ? "إدارة الفئات" : "Manage categories"}</span></button>
+                <button type="button" className="fb-menu-row" onClick={() => changeView("txn_templates")}><Sparkles size={18} /><span>{locale === "ar" ? "قوالب المعاملة" : "Transaction templates"}</span></button>
+              </article>
+              <FbOptionsPage
+                locale={locale}
+                theme={theme}
+                accent={accent}
+                onToggleTheme={toggleTheme}
+                onAccent={(id) => { if (isAccentId(id)) applyAccent(id); }}
+                accentOptions={ACCENTS}
+              />
+            </div>
           )}
+          {activeView === "category_admin" && <CategoriesView locale={locale} />}
+          {activeView === "txn_templates" && <TemplatesView locale={locale} onUse={(kind) => { setTxnInitialKind(kind); setModal("transaction"); }} />}
           {activeView === "settings" && <SettingsView user={data.user} locale={locale} entitlements={data.entitlements} spaces={data.spaces} onLogout={() => void logout()} onSaved={(next) => { acceptWrite(next); flash(locale === "ar" ? "تم حفظ بيانات الحساب" : "Profile saved"); }} />}
         </div>
       </main>
@@ -2707,8 +2731,8 @@ function Sidebar({ locale, active, open, entitlements, memberSpaceTypes = [], ro
           {primaryNavItems.map(({ id, icon: Icon }) => {
             const locked = dashboardNavLocked(features, id, graceTypes, memberSpaceTypes);
             return (
+              <span key={id} className="sidebar-item">
               <button
-                key={id}
                 type="button"
                 className={`${active === id || (id === "debts" && active === "groups") || (id === "accounts" && active === "account") ? "active" : ""}${locked ? " is-plan-locked" : ""}`}
                 aria-label={locked ? `${t[id]} — ${locale === "ar" ? "يحتاج ترقية" : "needs upgrade"}` : t[id]}
@@ -2723,6 +2747,12 @@ function Sidebar({ locale, active, open, entitlements, memberSpaceTypes = [], ro
                 <Icon size={19} strokeWidth={active === id || (id === "accounts" && active === "account") ? 2.2 : 1.8} /><span>{t[id]}</span>
                 {locked && <PlanLockBadge locale={locale} />}
               </button>
+              {id === "scheduled" ? (
+                <button type="button" className={`sidebar-child${active === "subscriptions" ? " active" : ""}`} onClick={() => onNavigate("subscriptions")}>
+                  <Repeat2 size={16} /><span>{t.subscriptions}</span>
+                </button>
+              ) : null}
+              </span>
             );
           })}
         </nav>
@@ -2772,6 +2802,14 @@ function Sidebar({ locale, active, open, entitlements, memberSpaceTypes = [], ro
               </button>
             );
           })}
+        </div>
+        <div className="sidebar-more">
+          <small>{t.options}</small>
+          {optionNavItems.map(({ id, icon: Icon }) => (
+            <button key={id} type="button" className={active === id ? "active" : ""} onClick={() => onNavigate(id)}>
+              <Icon size={18} /><span>{t[id]}</span>
+            </button>
+          ))}
           <Link
             href={documentsLocked ? "/pricing" : "/documents"}
             prefetch
@@ -5277,6 +5315,113 @@ const FB_CATEGORIES: Array<{ id: string; ar: string; en: string; kind: "income" 
 function fbCategoryForName(name: string) {
   const text = name.toLowerCase();
   return FB_CATEGORIES.find((item) => text.includes(item.ar.toLowerCase()) || text.includes(item.en.toLowerCase()));
+}
+
+const EXPENSE_GROUPS: Array<{ id: string; ar: string; en: string; ids: string[] }> = [
+  { id: "food", ar: "الطعام/المشروبات", en: "Food and drinks", ids: ["food", "dining"] },
+  { id: "shop", ar: "تسوّق", en: "Shopping", ids: ["shopping", "clothes"] },
+  { id: "move", ar: "وسائل النقل", en: "Transport", ids: ["transport", "fuel"] },
+  { id: "fun", ar: "ترفيه", en: "Entertainment", ids: ["fun", "gifts"] },
+  { id: "home", ar: "المنزل", en: "Home", ids: ["home"] },
+  { id: "family", ar: "عائلة", en: "Family", ids: ["family"] },
+  { id: "health", ar: "الصحة/الرياضة", en: "Health and sport", ids: ["health"] },
+  { id: "pets", ar: "حيوانات أليفة", en: "Pets", ids: ["pets"] },
+  { id: "travel", ar: "الرحلات", en: "Travel", ids: ["travel"] },
+  { id: "other", ar: "أخرى (مصاريف)", en: "Other expenses", ids: ["tech", "other-out"] },
+];
+
+function CategoriesView({ locale }: { locale: Locale }) {
+  const [tab, setTab] = useState<"income" | "expense">("expense");
+  const [open, setOpen] = useState("food");
+  const income = FB_CATEGORIES.filter((item) => item.kind === "income");
+  return (
+    <div className="dashboard-stack fb-page">
+      <article className="fb-card">
+        <div className="fb-tabs">
+          <button type="button" className={tab === "income" ? "active" : ""} onClick={() => setTab("income")}>{locale === "ar" ? "إيرادات" : "Income"}</button>
+          <button type="button" className={tab === "expense" ? "active" : ""} onClick={() => setTab("expense")}>{locale === "ar" ? "مصاريف" : "Expenses"}</button>
+        </div>
+        {tab === "income" ? income.map((item) => {
+          const Icon = item.icon;
+          return <div key={item.id} className="fb-cat-row"><i className="fb-cat-icon" style={{ background: item.color }}><Icon size={15} /></i><strong>{locale === "ar" ? item.ar : item.en}</strong></div>;
+        }) : EXPENSE_GROUPS.map((group) => (
+          <div key={group.id}>
+            <button type="button" className="fb-menu-row" onClick={() => setOpen(open === group.id ? "" : group.id)}>
+              <strong>{locale === "ar" ? group.ar : group.en}</strong>
+              <ChevronDown size={16} />
+            </button>
+            {open === group.id ? FB_CATEGORIES.filter((item) => group.ids.includes(item.id)).map((item) => {
+              const Icon = item.icon;
+              return <div key={item.id} className="fb-cat-row"><i className="fb-cat-icon" style={{ background: item.color }}><Icon size={15} /></i><strong>{locale === "ar" ? item.ar : item.en}</strong></div>;
+            }) : null}
+          </div>
+        ))}
+      </article>
+    </div>
+  );
+}
+
+function TemplatesView({ locale, onUse }: { locale: Locale; onUse: (kind: "income" | "expense" | "contribution") => void }) {
+  const [rows, setRows] = useState<Array<{ id: string; name: string; kind: "income" | "expense" | "contribution"; categoryId: string; amount: string }>>([]);
+  const [tab, setTab] = useState<"income" | "expense">("expense");
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState<"income" | "expense" | "contribution">("expense");
+  const [categoryId, setCategoryId] = useState("food");
+  const [amount, setAmount] = useState("");
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem("wazen-txn-templates");
+      if (raw) setRows(JSON.parse(raw));
+    } catch { /* ignore */ }
+  }, []);
+  const saveRows = (next: typeof rows) => {
+    setRows(next);
+    try { window.localStorage.setItem("wazen-txn-templates", JSON.stringify(next)); } catch { /* ignore */ }
+  };
+  const choices = FB_CATEGORIES.filter((item) => (kind === "expense" ? item.kind === "expense" : item.kind === "income"));
+  const shown = rows.filter((row) => (tab === "expense" ? row.kind === "expense" : row.kind !== "expense"));
+  return (
+    <div className="dashboard-stack fb-page">
+      <article className="fb-card">
+        <div className="fb-tabs">
+          <button type="button" className={tab === "income" ? "active" : ""} onClick={() => setTab("income")}>{locale === "ar" ? "إيرادات" : "Income"}</button>
+          <button type="button" className={tab === "expense" ? "active" : ""} onClick={() => setTab("expense")}>{locale === "ar" ? "مصاريف" : "Expenses"}</button>
+        </div>
+        {shown.map((row) => {
+          const category = FB_CATEGORIES.find((item) => item.id === row.categoryId);
+          return (
+            <div key={row.id} className="fb-menu-row">
+              <button type="button" onClick={() => onUse(row.kind)}><span>{row.name}</span><small>{category ? (locale === "ar" ? category.ar : category.en) : row.kind} · {row.amount}</small></button>
+              <button type="button" onClick={() => saveRows(rows.filter((item) => item.id !== row.id))} aria-label={locale === "ar" ? "حذف القالب" : "Delete template"}><Trash2 size={16} /></button>
+            </div>
+          );
+        })}
+        {!shown.length ? <p className="modal-note">{locale === "ar" ? "لا قوالب بعد." : "No templates yet."}</p> : null}
+        <button type="button" className="secondary-button" onClick={() => setAdding((value) => !value)}><Plus size={16} />{locale === "ar" ? "قالب جديد" : "New template"}</button>
+      </article>
+      {adding ? <article className="fb-card fb-template-form">
+        <h3>{locale === "ar" ? "قالب جديد" : "New template"}</h3>
+        <input value={name} onChange={(event) => setName(event.target.value)} placeholder={locale === "ar" ? "اسم القالب" : "Template name"} />
+        <select value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
+          <option value="expense">{locale === "ar" ? "مصروف" : "Expense"}</option>
+          <option value="income">{locale === "ar" ? "دخل" : "Income"}</option>
+          <option value="contribution">{locale === "ar" ? "مساهمة" : "Contribution"}</option>
+        </select>
+        <select value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
+          {choices.map((item) => <option key={item.id} value={item.id}>{locale === "ar" ? item.ar : item.en}</option>)}
+        </select>
+        <input value={amount} onChange={(event) => setAmount(event.target.value.replace(/[^\d.]/g, ""))} placeholder={locale === "ar" ? "القيمة" : "Amount"} />
+        <button type="button" className="primary-button" onClick={() => {
+          if (!name.trim()) return;
+          saveRows([{ id: crypto.randomUUID(), name: name.trim(), kind, categoryId, amount }, ...rows]);
+          setName("");
+          setAmount("");
+          setAdding(false);
+        }}>{locale === "ar" ? "حفظ القالب" : "Save template"}</button>
+      </article> : null}
+    </div>
+  );
 }
 
 function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose, onSaved }: { data: DashboardData; locale: Locale; preferredSpaceId?: string; initialKind?: "expense" | "income" | "contribution" | "reimbursement"; onClose: () => void; onSaved: WritePatch }) {
