@@ -70,8 +70,17 @@ import {
   Archive,
   ArrowDownLeft,
   ArrowUpRight,
+  Banknote,
   BarChart3,
   Bell,
+  Bus,
+  Fuel,
+  Gift,
+  Heart,
+  Laptop,
+  PawPrint,
+  ShoppingBag,
+  Utensils,
   CalendarDays,
   Camera,
   Check,
@@ -4472,9 +4481,16 @@ function TransactionsView({ data, locale, onChanged }: { data: DashboardData; lo
           const amount = positive ? transaction.amount_minor : -Math.abs(transaction.amount_minor);
           return (
             <div key={transaction.id} className={`fb-ledger-row is-${transaction.kind}${isLiveTransaction(transaction) ? "" : " is-inactive"}`}>
-              <div>
-                <strong>{transactionName(transaction, locale)}</strong>
-                <small>{space ? nameOf(space, locale) : "—"} · {new Date(transaction.occurred_at).toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB")}</small>
+              <div className="fb-ledger-copy">
+                {(() => {
+                  const category = fbCategoryForName(transactionName(transaction, locale));
+                  const Icon = category?.icon ?? ReceiptText;
+                  return <i className="fb-cat-icon" style={{ background: category?.color ?? "#9e9e9e" }}><Icon size={15} /></i>;
+                })()}
+                <div>
+                  <strong>{transactionName(transaction, locale)}</strong>
+                  <small>{space ? nameOf(space, locale) : "—"} · {new Date(transaction.occurred_at).toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB")}</small>
+                </div>
               </div>
               <b className={positive ? "amount-positive" : "amount-negative"}>{formatMoney(amount, space?.currency ?? currency, locale)}</b>
               <button type="button" className="fb-ledger-more" aria-label={locale === "ar" ? "خيارات" : "More"} onClick={() => setMenuId((current) => current === transaction.id ? null : transaction.id)}><MoreVertical size={16} /></button>
@@ -5236,6 +5252,33 @@ function TransactionHistoryModal({ data, locale, transaction, onClose }: { data:
   </Modal>;
 }
 
+const FB_CATEGORIES: Array<{ id: string; ar: string; en: string; kind: "income" | "expense"; color: string; icon: typeof Landmark }> = [
+  { id: "bank-in", ar: "الإيرادات المالية", en: "Financial income", kind: "income", color: "#ef6c00", icon: Landmark },
+  { id: "salary", ar: "الرواتب", en: "Salary", kind: "income", color: "#2e7d32", icon: Banknote },
+  { id: "other-in", ar: "أخرى (إيرادات)", en: "Other income", kind: "income", color: "#00897b", icon: CircleDollarSign },
+  { id: "contribution", ar: "مساهمة", en: "Contribution", kind: "income", color: "#1565c0", icon: Users },
+  { id: "food", ar: "طعام ومشروبات", en: "Food and drinks", kind: "expense", color: "#fb8c00", icon: Utensils },
+  { id: "dining", ar: "تناول الطعام خارج البيت", en: "Dining out", kind: "expense", color: "#f4511e", icon: Utensils },
+  { id: "transport", ar: "وسائل النقل", en: "Transport", kind: "expense", color: "#5c6bc0", icon: Bus },
+  { id: "fuel", ar: "بنزين", en: "Fuel", kind: "expense", color: "#6d4c41", icon: Fuel },
+  { id: "shopping", ar: "تسوّق", en: "Shopping", kind: "expense", color: "#8e24aa", icon: ShoppingBag },
+  { id: "clothes", ar: "ملابس", en: "Clothes", kind: "expense", color: "#d81b60", icon: ShoppingBag },
+  { id: "home", ar: "المنزل", en: "Home", kind: "expense", color: "#3949ab", icon: House },
+  { id: "family", ar: "عائلة", en: "Family", kind: "expense", color: "#8e24aa", icon: Users },
+  { id: "health", ar: "الصحة والرياضة", en: "Health and sport", kind: "expense", color: "#e53935", icon: Heart },
+  { id: "pets", ar: "حيوانات أليفة", en: "Pets", kind: "expense", color: "#8d6e63", icon: PawPrint },
+  { id: "travel", ar: "الرحلات", en: "Travel", kind: "expense", color: "#039be5", icon: Plane },
+  { id: "gifts", ar: "هدايا", en: "Gifts", kind: "expense", color: "#ec407a", icon: Gift },
+  { id: "fun", ar: "ترفيه", en: "Entertainment", kind: "expense", color: "#7e57c2", icon: Sparkles },
+  { id: "tech", ar: "تكنولوجيا", en: "Technology", kind: "expense", color: "#546e7a", icon: Laptop },
+  { id: "other-out", ar: "أخرى (مصاريف)", en: "Other expense", kind: "expense", color: "#757575", icon: ReceiptText },
+];
+
+function fbCategoryForName(name: string) {
+  const text = name.toLowerCase();
+  return FB_CATEGORIES.find((item) => text.includes(item.ar.toLowerCase()) || text.includes(item.en.toLowerCase()));
+}
+
 function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose, onSaved }: { data: DashboardData; locale: Locale; preferredSpaceId?: string; initialKind?: "expense" | "income" | "contribution" | "reimbursement"; onClose: () => void; onSaved: WritePatch }) {
   const t = copy[locale];
   const initialSpace = preferredSpaceId && data.spaces.some((space) => space.id === preferredSpaceId)
@@ -5249,6 +5292,11 @@ function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
   const [notes, setNotes] = useState("");
+  const [lines, setLines] = useState<Array<{ id: string; categoryId: string; amount: string }>>([{ id: "line-1", categoryId: "", amount: "" }]);
+  const [pickerFor, setPickerFor] = useState<string | null>(null);
+  const [categoryQuery, setCategoryQuery] = useState("");
+  const [occurredTime, setOccurredTime] = useState(() => new Date().toTimeString().slice(0, 5));
+  const [accountOpen, setAccountOpen] = useState(false);
   const [allocation, setAllocation] = useState("mandatory");
   const [memberId, setMemberId] = useState("");
   const [extraPolicy, setExtraPolicy] = useState("advance_credit");
@@ -5345,8 +5393,22 @@ function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose
     setAmount("");
     setDescription("");
     setNotes("");
+    setLines([{ id: crypto.randomUUID(), categoryId: "", amount: "" }]);
     setError("");
     setOccurredOn(todayDateInput());
+    setOccurredTime(new Date().toTimeString().slice(0, 5));
+  };
+  const categoryKind = kind === "expense" || kind === "reimbursement" ? "expense" : "income";
+  const categoryChoices = FB_CATEGORIES.filter((item) => item.kind === categoryKind && (`${item.ar} ${item.en}`).includes(categoryQuery.trim()));
+  const applyLines = (next: Array<{ id: string; categoryId: string; amount: string }>) => {
+    setLines(next);
+    const names = next.map((line) => FB_CATEGORIES.find((item) => item.id === line.categoryId)).filter(Boolean).map((item) => locale === "ar" ? item!.ar : item!.en);
+    const joined = names.join("، ");
+    setDescription(joined);
+    const sum = next.reduce((total, line) => total + (Number(line.amount) || 0), 0);
+    const text = sum > 0 ? String(Number(sum.toFixed(3))) : "";
+    setAmount(text);
+    onAmountChange(text);
   };
 
   const submit = async (event: FormEvent) => {
@@ -5371,7 +5433,7 @@ function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose
       }
       const useSmartSplit = Boolean(isGroupMemberPayment && monthlyPlan > 0);
       const useGroupExpense = kind === "expense" && space && space.type !== "personal";
-      const occurredAt = dateInputToOccurredAt(occurredOn);
+      const occurredAt = /^\d{2}:\d{2}$/.test(occurredTime) ? `${occurredOn}T${occurredTime}:00.000Z` : dateInputToOccurredAt(occurredOn);
       const allIds = members.map((member) => member.id);
       const mixedExpense = useGroupExpense && expenseSplitMode === "mixed" && space
         ? (() => {
@@ -5487,52 +5549,71 @@ function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose
         : (locale === "ar" ? "استرداد جديد" : "New reimbursement");
   const saveDisabled = saving || Boolean(kind === "expense" && space && space.type !== "personal" && (((paidFrom === "split" || paidFrom === "member") && !memberId) || (paidFrom === "common_fund" && txnCover && txnCover.mode !== "fund")));
 
-  return <Modal title={modalTitle} wide={Boolean(isGroupMemberPayment) || (showAdvanced && expenseSplitMode === "mixed")} className="add-txn-modal" onClose={onClose}>
+  return <Modal title={kind === "expense" ? (locale === "ar" ? "جديدة نفقة" : "New expense") : kind === "contribution" ? (locale === "ar" ? "مساهمة جديدة" : "New contribution") : (locale === "ar" ? "جديد إيراد" : "New income")} wide={Boolean(isGroupMemberPayment) || (showAdvanced && expenseSplitMode === "mixed")} className={`add-txn-modal is-${categoryKind}`} onClose={onClose}>
     <form className="modal-form fb-add-form" onSubmit={submit}>
-      <div className="fb-kind-tabs" role="tablist">
-        {(["expense", "income", "contribution", "reimbursement"] as const).map((item) => (
-          <button type="button" role="tab" key={item} className={kind === item ? "active" : ""} aria-selected={kind === item} onClick={() => setKind(item)}>
-            {t[item as keyof typeof t] as string}
-          </button>
-        ))}
+      <div className="fb-split-lines">
+        {lines.map((line) => {
+          const selected = FB_CATEGORIES.find((item) => item.id === line.categoryId);
+          const Icon = selected?.icon;
+          return (
+            <div className="fb-split-line" key={line.id}>
+              {lines.length > 1 ? <button type="button" className="fb-line-remove" onClick={() => applyLines(lines.filter((item) => item.id !== line.id))}>−</button> : <span />}
+              <input inputMode="decimal" value={line.amount} placeholder={locale === "ar" ? "القيمة" : "Amount"} onChange={(event) => applyLines(lines.map((item) => item.id === line.id ? { ...item, amount: event.target.value.replace(/[^\d.]/g, "") } : item))} />
+              <button type="button" className="fb-category-pick" onClick={() => { setPickerFor(line.id); setCategoryQuery(""); }}>
+                {Icon ? <i style={{ background: selected?.color }}><Icon size={16} /></i> : <i />}
+                <span>{selected ? (locale === "ar" ? selected.ar : selected.en) : (locale === "ar" ? "تحديد الفئة" : "Choose category")}</span>
+              </button>
+            </div>
+          );
+        })}
+        <button type="button" className={`fb-line-add is-${categoryKind}`} onClick={() => applyLines([...lines, { id: crypto.randomUUID(), categoryId: "", amount: "" }])}>+</button>
+        <div className="fb-split-total"><span>{locale === "ar" ? "المجموع:" : "Total:"}</span><b>{formatMoney(Math.round(Number(amount || 0) * 1000), space?.currency ?? "OMR", locale)}</b></div>
       </div>
-      <label>
-        <span>{locale === "ar" ? "الفئة" : "Category"}</span>
-        <input required={kind !== "contribution"} value={description} onChange={(event) => setDescription(event.target.value)} placeholder={locale === "ar" ? "مثال: طعام، بنزين، إيجار" : "e.g. Food, fuel, rent"} autoFocus />
-      </label>
-      <label>
-        <span>{locale === "ar" ? "القيمة" : "Amount"}</span>
-        <div className="money-input">
-          <input required min="0.01" step="0.001" type="number" value={amount} onChange={(event) => onAmountChange(event.target.value)} placeholder="0.000" />
-          <b className="money-currency"><OmrSymbol size={14} /></b>
+      {pickerFor ? (
+        <div className="fb-category-sheet">
+          <strong>{locale === "ar" ? "تحديد الفئة" : "Choose category"}</strong>
+          <label className="fb-ledger-search"><Search size={16} /><input value={categoryQuery} onChange={(event) => setCategoryQuery(event.target.value)} placeholder={locale === "ar" ? "بحث" : "Search"} /></label>
+          <div className="fb-category-list">
+            {categoryChoices.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button type="button" key={item.id} onClick={() => { applyLines(lines.map((line) => line.id === pickerFor ? { ...line, categoryId: item.id } : line)); setPickerFor(null); }}>
+                  <i style={{ background: item.color }}><Icon size={16} /></i>
+                  <span>{locale === "ar" ? item.ar : item.en}</span>
+                </button>
+              );
+            })}
+          </div>
+          <button type="button" className="secondary-button" onClick={() => setPickerFor(null)}>{locale === "ar" ? "إغلاق" : "Close"}</button>
         </div>
-      </label>
+      ) : null}
       <div>
         <span className="fb-field-label">{locale === "ar" ? "الحساب" : "Account"}</span>
-        <div className="fb-account-chips" role="listbox" aria-label={locale === "ar" ? "الحساب" : "Account"}>
-          {data.spaces.filter((item) => (item.status ?? "active") !== "archived").map((item) => (
-            <button
-              type="button"
-              key={item.id}
-              role="option"
-              aria-selected={spaceId === item.id}
-              className={spaceId === item.id ? "active" : ""}
-              onClick={() => {
-                setSpaceId(item.id);
-                setMemberId("");
-                if (item.type !== "personal" && kind === "income") setKind("contribution");
-                if (item.type === "personal" && kind === "contribution") setKind("income");
-              }}
-            >
-              {nameOf(item, locale)}
-            </button>
-          ))}
-        </div>
+        <button type="button" className="fb-account-current" onClick={() => setAccountOpen((open) => !open)}>
+          <Landmark size={16} />
+          <span>{space ? nameOf(space, locale) : (locale === "ar" ? "اختر الحساب" : "Choose account")}</span>
+        </button>
+        {accountOpen ? (
+          <div className="fb-account-menu">
+            {data.spaces.filter((item) => (item.status ?? "active") !== "archived").map((item) => (
+              <button type="button" key={item.id} className={item.id === spaceId ? "active" : ""} onClick={() => { setSpaceId(item.id); setMemberId(""); setAccountOpen(false); }}>
+                <span>{nameOf(item, locale)}</span>
+                <b>{formatMoney(item.balance_minor, item.currency, locale)}</b>
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
-      <label>
-        <span>{locale === "ar" ? "التاريخ" : "Date"}</span>
-        <DateField required value={occurredOn} onChange={setOccurredOn} />
-      </label>
+      <div className="fb-when">
+        <label>
+          <span>{locale === "ar" ? "التاريخ" : "Date"}</span>
+          <DateField required value={occurredOn} onChange={setOccurredOn} />
+        </label>
+        <label>
+          <span>{locale === "ar" ? "الوقت" : "Time"}</span>
+          <input type="time" value={occurredTime} onChange={(event) => setOccurredTime(event.target.value)} />
+        </label>
+      </div>
       {members.length > 0 ? (
         <label>
           <span>{kind === "contribution" || (kind === "expense" && (paidFrom === "member" || paidFrom === "split"))

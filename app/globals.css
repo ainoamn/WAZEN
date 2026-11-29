@@ -3516,6 +3516,18 @@ html[data-theme="dark"] .app-shell.fast-shell .panel.transaction-table-panel { b
 .fb-ledger-total b { font-size: 14px; }
 .fb-ledger-list { border-top: 1px solid #f0f0f0; }
 .fb-ledger-row { position: relative; display: grid; grid-template-columns: 4px minmax(0,1fr) auto auto; gap: 10px; align-items: center; padding: 12px 8px 12px 0; border-bottom: 1px solid #f3f3f3; background: #fff; }
+.fb-ledger-copy { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.fb-cat-icon, .fb-category-pick i, .fb-category-list i { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: #fff; flex: 0 0 32px; }
+.fb-split-lines { display: grid; gap: 8px; }
+.fb-split-line { display: grid; grid-template-columns: 28px 1fr 1.2fr; gap: 8px; align-items: center; }
+.fb-split-line input, .fb-when input[type="time"] { height: 42px; border: 0; border-bottom: 1px solid #e0e0e0; background: transparent; font: inherit; }
+.fb-category-pick, .fb-account-current, .fb-account-menu button, .fb-category-list button { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; text-align: start; font: inherit; cursor: pointer; min-height: 42px; }
+.fb-line-add, .fb-line-remove { width: 28px; height: 28px; border-radius: 50%; border: 0; color: #fff; cursor: pointer; }
+.fb-line-add.is-income, .add-txn-modal.is-income .primary-button, .add-txn-modal.is-income .save-more-button { background: #43a047; border-color: #43a047; }
+.fb-line-add.is-expense, .fb-line-remove, .add-txn-modal.is-expense .primary-button, .add-txn-modal.is-expense .save-more-button { background: #f44336; border-color: #f44336; }
+.fb-split-total, .fb-when { display: flex; justify-content: space-between; gap: 12px; }
+.fb-category-sheet, .fb-account-menu { border: 1px solid #eee; border-radius: 12px; background: #fff; padding: 10px; display: grid; gap: 6px; max-height: 280px; overflow: auto; }
+.fb-account-menu b { margin-inline-start: auto; direction: ltr; unicode-bidi: plaintext; }
 .fb-ledger-row::before { content: ""; width: 4px; align-self: stretch; background: #9e9e9e; }
 .fb-ledger-row.is-expense::before, .fb-ledger-row.is-reimbursement::before { background: #f44336; }
 .fb-ledger-row.is-income::before, .fb-ledger-row.is-contribution::before { background: #43a047; }
