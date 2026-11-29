@@ -2300,7 +2300,7 @@ export function WazenDashboard() {
         ) : null}
 
         <div className="page-content">
-          {(activeView === "overview" || activeView === "transactions" || activeView === "calendar" || activeView === "budgets" || activeView === "goals" || activeView === "charts_categories" || activeView === "charts_time" || activeView === "charts_future" || activeView === "charts_forecasts") ? (
+          {(activeView === "transactions" || activeView === "calendar" || activeView === "budgets" || activeView === "goals" || activeView === "charts_categories" || activeView === "charts_time" || activeView === "charts_future" || activeView === "charts_forecasts") ? (
             <AccountScopeBar
               locale={locale}
               spaces={liveSpaces}
@@ -2823,15 +2823,22 @@ function Overview({ data, fullData, locale, scope, onScope, onOpenAccount, onVie
 
   return (
     <div className="dashboard-stack fast-home fb-overview">
+      <div className="fb-overview-head">
+        <div>
+          <h2>{locale === "ar" ? "نظرة عامة" : "Overview"}</h2>
+          <p>{locale === "ar" ? "اختر الكل أو جمعية معيّنة" : "Choose all or one account"}</p>
+        </div>
+        <select className="fb-scope-select" value={scope} onChange={(event) => onScope(event.target.value as AccountScope)} aria-label={locale === "ar" ? "اختر الجمعية" : "Choose account"}>
+          <option value="all">{locale === "ar" ? "الكل" : "All"}</option>
+          {fullData.spaces.filter((space) => (space.status ?? "active") !== "archived").map((space) => (
+            <option key={space.id} value={space.id}>{nameOf(space, locale)}</option>
+          ))}
+        </select>
+      </div>
       <article className="fb-card fb-accounts-total">
         <div className="fb-card-head">
           <h3>{locale === "ar" ? "المجموع" : "Total"}</h3>
-          <select className="fb-scope-select" value={scope} onChange={(event) => onScope(event.target.value as AccountScope)} aria-label={locale === "ar" ? "تصفية المحفظة" : "Filter wallet"}>
-            <option value="all">{locale === "ar" ? "الكل" : "All"}</option>
-            {fullData.spaces.filter((space) => (space.status ?? "active") !== "archived").map((space) => (
-              <option key={space.id} value={space.id}>{nameOf(space, locale)}</option>
-            ))}
-          </select>
+          <span className="fb-card-note">{scope === "all" ? (locale === "ar" ? "كل الجمعيات" : "All accounts") : (fullData.spaces.find((space) => space.id === scope) ? nameOf(fullData.spaces.find((space) => space.id === scope)!, locale) : "")}</span>
         </div>
         <b className={`fb-total-balance${totalBalance < 0 ? " amount-negative" : " amount-positive"}`}>{formatMoney(totalBalance, currency, locale)}</b>
         <small className="fb-card-note">{locale === "ar" ? "كل حساب معزول — إيراد ومصروف ومساهمون لا يختلطون" : "Each account is isolated — income, spend, and members never mix"}</small>

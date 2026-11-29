@@ -3506,6 +3506,25 @@ html[data-theme="dark"] .app-shell.fast-shell .transaction-list,
 html[data-theme="dark"] .app-shell.fast-shell .panel.transaction-table-panel { background: var(--surface); }
 
 /* Accounts-first FastBudget layout */
+.fb-overview-head {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 2px;
+}
+.fb-overview-head h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  color: #1f3fb4;
+}
+.fb-overview-head p {
+  margin: 4px 0 0;
+  color: #757575;
+  font-size: 12px;
+}
 .account-scope-bar {
   display: flex;
   align-items: center;
