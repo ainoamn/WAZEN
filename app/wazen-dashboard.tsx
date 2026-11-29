@@ -209,7 +209,7 @@ const copy = {
     overview: "نظرة عامة",
     personal: "المحفظة الشخصية",
     household: "المنزل والعائلة",
-    groups: "الأعضاء",
+    groups: "ديون",
     trip: "محفظة السفر",
     society: "الجمعيات",
     transactions: "العمليات",
@@ -291,7 +291,7 @@ const copy = {
     overview: "Overview",
     personal: "Personal wallet",
     household: "Home & family",
-    groups: "Members",
+    groups: "Debts",
     trip: "Travel wallet",
     society: "Savings circles",
     transactions: "Transactions",
@@ -2532,35 +2532,62 @@ function Overview({ data, locale, totals, onView, onAddWallet, onTxnChanged }: {
       : (["personal", "household", "trip"].includes(space.type) ? space.type as ViewId : "society");
     onView(view, space.id);
   };
+  const monthNet = totals.income - totals.spend;
 
   return (
-    <div className="dashboard-stack fast-home">
-      <section className="fast-home-balance">
-        <span>{locale === "ar" ? "مجموع الأرصدة (عرض)" : "Balances (display)"}</span>
-        <strong className={totals.net < 0 ? "amount-negative" : ""}>{formatMoney(totals.net, "OMR", locale)}</strong>
-        <small>{locale === "ar" ? "كل محفظة منفصلة — لا خلط" : "Each wallet stays separate"}</small>
-      </section>
+    <div className="dashboard-stack fast-home fb-overview">
+      <article className="fb-card">
+        <h3>{locale === "ar" ? "الموجز" : "Summary"}</h3>
+        <div className="fb-summary-row">
+          <span>{locale === "ar" ? "رصيد" : "Balance"}</span>
+          <b className={totals.personal < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(totals.personal, "OMR", locale)}</b>
+        </div>
+        <div className="fb-summary-row">
+          <span>{locale === "ar" ? "الجمعيات والسفر" : "Circles & trips"}</span>
+          <b className={totals.groups < 0 ? "amount-negative" : ""}>{formatMoney(totals.groups, "OMR", locale)}</b>
+        </div>
+        <div className="fb-summary-row fb-summary-total">
+          <span>{locale === "ar" ? "العرض الإجمالي" : "Display total"}</span>
+          <b className={totals.net < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(totals.net, "OMR", locale)}</b>
+        </div>
+        <small className="fb-card-note">{locale === "ar" ? "كل محفظة منفصلة — لا خلط" : "Each wallet stays separate"}</small>
+      </article>
 
-      <section className="wallet-section">
-        <div className="section-title">
+      <article className="fb-card">
+        <h3>{locale === "ar" ? "هذا الشهر" : "This month"}</h3>
+        <div className="fb-month-grid">
           <div>
-            <h2>{t.wallets}</h2>
-            <p>{locale === "ar" ? "اضغط محفظة للمتابعة" : "Tap a wallet to open it"}</p>
+            <div className="fb-summary-row"><span className="fb-up">↑</span><b className="amount-positive">{formatMoney(totals.income, "OMR", locale)}</b></div>
+            <div className="fb-summary-row"><span className="fb-down">↓</span><b className="amount-negative">{formatMoney(totals.spend, "OMR", locale)}</b></div>
+            <div className="fb-summary-row fb-summary-total"><span /><b className={monthNet < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(monthNet, "OMR", locale)}</b></div>
           </div>
-          <button className="secondary-button" onClick={onAddWallet}><Plus size={16} />{t.newWallet}</button>
+          <div className="fb-donut" aria-hidden>
+            <span style={{ ["--p" as string]: `${Math.min(100, Math.round((totals.spend / Math.max(totals.income || totals.spend || 1, 1)) * 100))}%` }} />
+          </div>
+        </div>
+      </article>
+
+      <article className="fb-card">
+        <div className="fb-card-head">
+          <h3>{locale === "ar" ? "الحسابات" : "Accounts"}</h3>
+          <button type="button" className="secondary-button compact" onClick={onAddWallet}><Plus size={14} />{t.newWallet}</button>
         </div>
         {data.spaces.length ? (
           <div className="fast-wallet-list">
             {data.spaces.map((space) => <WalletCard key={space.id} space={space} data={data} locale={locale} onOpen={() => openSpace(space)} />)}
           </div>
         ) : (
-          <article className="panel"><div className="empty-state"><WalletCards size={22} /><span>{locale === "ar" ? "ابدأ بإنشاء محفظتك الأولى." : "Start by creating your first wallet."}</span><button className="primary-button" onClick={onAddWallet}><Plus size={16} />{t.newWallet}</button></div></article>
+          <div className="empty-state"><WalletCards size={22} /><span>{locale === "ar" ? "ابدأ بإنشاء محفظتك الأولى." : "Start by creating your first wallet."}</span></div>
         )}
-      </section>
+      </article>
 
-      <FoldWrap id="home:recent" title={locale === "ar" ? "آخر العمليات" : "Recent activity"} defaultOpen={false}>
+      <article className="fb-card">
+        <div className="fb-card-head">
+          <h3>{locale === "ar" ? "آخر العمليات" : "Recent"}</h3>
+          <button type="button" className="text-link" onClick={() => onView("transactions")}>{locale === "ar" ? "الكل" : "All"}</button>
+        </div>
         <RecentTransactions data={data} locale={locale} onView={() => onView("transactions")} onChanged={onTxnChanged} />
-      </FoldWrap>
+      </article>
     </div>
   );
 }
@@ -3320,8 +3347,8 @@ function MembersView({ data, locale, onInvite, onOpenPerson, onSmartPay, onMerge
     <div className="dashboard-stack fast-members-home">
       <div className="section-title">
         <div>
-          <h2>{t.members} <span className="count-badge">{filteredCount}</span></h2>
-          <p>{locale === "ar" ? "بطاقات سريعة — اضغط للملف أو عليه/له" : "Quick cards — tap for profile or balances"}</p>
+          <h2>{locale === "ar" ? "ديون وسلف" : "Debts & credits"} <span className="count-badge">{filteredCount}</span></h2>
+          <p>{locale === "ar" ? "مثل ميزانية سريعة: دين / سلف · نسبة · متبقي · سداد" : "Fast Budget style: debt / credit · % · remaining · pay"}</p>
         </div>
         <div className="section-title-actions">
           <button className="primary-button" onClick={onInvite}><UserPlus size={17} />{t.invite}</button>
@@ -3371,53 +3398,78 @@ function MembersView({ data, locale, onInvite, onOpenPerson, onSmartPay, onMerge
             : `Members of “${nameOf(selectedSociety, locale)}” only.`}
         </p>
       ) : null}
-      <div className="member-cards-grid">
+      <div className="fb-debt-list">
         {visible.map((records) => {
           const person = records[0];
+          const due = records.reduce((sum, row) => {
+            const plan = data.plans.find((item) => String(item.space_id) === row.space_id);
+            return sum + memberAccruedDueMinor(row, data.installments ?? [], plan);
+          }, 0);
           const paid = records.reduce((sum, row) => sum + row.paid_minor, 0);
           const extra = records.reduce((sum, row) => sum + row.extra_minor + Number(row.addon_minor ?? 0), 0);
-          const remaining = records.reduce((sum, row) => {
-            const plan = data.plans.find((item) => String(item.space_id) === row.space_id);
-            return sum + Math.max(0, memberAccruedDueMinor(row, data.installments ?? [], plan) - row.paid_minor);
-          }, 0);
-          const credit = paid + extra;
-          const net = credit - remaining;
+          const remaining = Math.max(0, due - paid);
+          const credit = Math.max(0, paid + extra - due);
           const names = associationNamesFor(records);
+          const assoc = names[0] || (locale === "ar" ? "محفظة" : "Wallet");
           const currency = societies.find((space) => space.id === person.space_id)?.currency ?? "OMR";
+          const progress = due > 0 ? Math.min(100, Math.round((Math.min(paid, due) / due) * 100)) : (remaining === 0 && credit === 0 ? 100 : 0);
+          const isCredit = credit > 0 && remaining === 0;
+          const title = isCredit
+            ? (locale === "ar" ? `سلف: أنت ➜ ${person.display_name}` : `Credit: you ➜ ${person.display_name}`)
+            : remaining > 0
+              ? (locale === "ar" ? `دين: ${person.display_name} ➜ أنت` : `Debt: ${person.display_name} ➜ you`)
+              : (locale === "ar" ? `متعادل: ${person.display_name}` : `Settled: ${person.display_name}`);
           return (
-            <button
-              type="button"
-              className="member-claim-card"
-              key={`${personIdentityKey(person)}:${spaceFilter || "all"}`}
-              onClick={() => onOpenPerson(person.id, "all")}
-            >
-              <div className="member-name">
-                <i style={{ background: person.avatar }}>{person.display_name.slice(0, 1)}</i>
-                <div>
-                  <strong>{person.display_name}</strong>
-                  <span>{names.slice(0, 2).join(" · ") || (person.phone || person.email || "")}</span>
-                </div>
+            <article className="fb-debt-card" key={`${personIdentityKey(person)}:${spaceFilter || "all"}`}>
+              <header>
+                <strong>{title}</strong>
+                <small>{assoc}{names.length > 1 ? ` · +${names.length - 1}` : ""}</small>
+              </header>
+              <div className="fb-debt-progress"><span style={{ width: `${progress}%` }} /></div>
+              <div className="fb-debt-meta">
+                <span>{progress}%</span>
+                <b>{formatMoney(isCredit ? (credit || paid + extra) : (due || paid), currency, locale)}</b>
               </div>
-              <div className={`claim-amount${net > 0 ? " is-credit" : net < 0 ? " is-debit" : " is-zero"}`}>
-                {net === 0
-                  ? (locale === "ar" ? "متعادل" : "Settled")
-                  : net > 0
-                    ? `${locale === "ar" ? "له" : "Credit"} ${formatMoney(net, currency, locale)}`
-                    : `${locale === "ar" ? "عليه" : "Owes"} ${formatMoney(-net, currency, locale)}`}
+              <p className={`fb-debt-remain${isCredit ? " is-credit" : remaining ? " is-debit" : ""}`}>
+                {locale === "ar" ? "المبلغ المتبقي:" : "Remaining:"}{" "}
+                <strong>{formatMoney(isCredit ? credit : remaining, currency, locale)}</strong>
+              </p>
+              <div className="fb-debt-actions">
+                <button type="button" title={locale === "ar" ? "سداد" : "Pay"} onClick={() => onSmartPay(person.id)}><Plus size={16} /></button>
+                <button type="button" title={locale === "ar" ? "عرض" : "View"} onClick={() => onOpenPerson(person.id, remaining ? "owes" : "credit")}><Search size={16} /></button>
+                <button type="button" title={locale === "ar" ? "تعديل" : "Edit"} onClick={() => onOpenPerson(person.id, "all", true)}><Pencil size={16} /></button>
               </div>
-            </button>
+            </article>
           );
         })}
         {!visible.length ? (
           <p className="modal-note" style={{ padding: "16px 4px" }}>
-            {locale === "ar" ? "لا أعضاء مطابقون لهذا البحث أو الجمعية." : "No members match this search or association."}
+            {locale === "ar" ? "لا ديون أو سلف مطابقة." : "No matching debts or credits."}
           </p>
         ) : null}
       </div>
-      <section className="settings-grid">
-        <InfoPanel icon={<ShieldCheck />} title={t.privacy} text={t.privacyText} />
-        <InfoPanel icon={<Users />} title={t.access} text={t.accessText} />
-      </section>
+      {(() => {
+        const totalRemain = visible.reduce((sum, records) => {
+          const due = records.reduce((acc, row) => {
+            const plan = data.plans.find((item) => String(item.space_id) === row.space_id);
+            return acc + memberAccruedDueMinor(row, data.installments ?? [], plan);
+          }, 0);
+          const paid = records.reduce((acc, row) => acc + row.paid_minor, 0);
+          const extra = records.reduce((acc, row) => acc + row.extra_minor + Number(row.addon_minor ?? 0), 0);
+          const remaining = Math.max(0, due - paid);
+          const credit = Math.max(0, paid + extra - due);
+          return sum + credit - remaining;
+        }, 0);
+        const currency = societies[0]?.currency ?? "OMR";
+        return (
+          <p className="fb-debt-total">
+            {locale === "ar" ? "المبلغ المتبقي (المجموع):" : "Remaining (total):"}{" "}
+            <strong className={totalRemain < 0 ? "amount-negative" : totalRemain > 0 ? "amount-positive" : ""}>
+              {formatMoney(totalRemain, currency, locale)}
+            </strong>
+          </p>
+        );
+      })()}
     </div>
   );
 }
