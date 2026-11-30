@@ -19,7 +19,6 @@ import { HouseholdFamilyPanel } from "../components/household/household-family";
 import { WalletForecastPanel } from "../components/forecast/wallet-forecast";
 import { projectCashflow } from "../lib/wallet-forecast";
 import {
-  FbBudgetsPage,
   FbCalendarPage,
   FbChartsPage,
   FbDebtsPage,
@@ -2425,7 +2424,13 @@ export function WazenDashboard() {
               onChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث البطاقة" : "Card updated"); }}
             />
           )}
-          {activeView === "budgets" && <FbBudgetsPage data={scopedDashboard} locale={locale} />}
+          {activeView === "budgets" && (
+            <BudgetsView
+              data={scopedDashboard}
+              locale={locale}
+              onChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث الميزانية" : "Budget updated"); }}
+            />
+          )}
           {activeView === "goals" && (
             <FbGoalsPage
               data={scopedDashboard}
@@ -5111,6 +5116,319 @@ function writeCcardMeta(next: Record<string, CcardMeta>) {
 
 function isCreditCardAccount(account: { kind: string; name: string }) {
   return account.kind === "credit" || /card|credit|بطاقة/i.test(`${account.kind} ${account.name}`);
+}
+
+function isWeeklyBudget(rule: NonNullable<DashboardData["personalRules"]>[number]) {
+  return /week|أسبوع/i.test(`${rule.schedule ?? ""} ${rule.category ?? ""}`);
+}
+
+function BudgetsView({ data, locale, onChanged }: { data: DashboardData; locale: Locale; onChanged: WritePatch }) {
+  const [weekOffset, setWeekOffset] = useState(0);
+  const [monthOffset, setMonthOffset] = useState(0);
+  const [creating, setCreating] = useState<"week" | "month" | null>(null);
+  const [editing, setEditing] = useState<NonNullable<DashboardData["personalRules"]>[number] | null>(null);
+  const [detail, setDetail] = useState<{ rule: NonNullable<DashboardData["personalRules"]>[number]; period: "week" | "month" } | null>(null);
+  const [working, setWorking] = useState(false);
+  const currency = data.spaces[0]?.currency ?? "OMR";
+  const now = new Date();
+  const weekStart = new Date(now);
+  weekStart.setDate(now.getDate() - ((now.getDay() + 6) % 7) + weekOffset * 7);
+  weekStart.setHours(0, 0, 0, 0);
+  const weekEnd = new Date(weekStart);
+  weekEnd.setDate(weekStart.getDate() + 6);
+  const monthCursor = new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
+  const monthStart = new Date(monthCursor.getFullYear(), monthCursor.getMonth(), 1);
+  const monthEnd = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 0);
+  const rules = (data.personalRules ?? []).filter((rule) => rule.status === "active" && rule.kind !== "income" && !isSubscriptionRule(rule));
+  const spendBetween = (from: Date, to: Date, name: string) => data.transactions
+    .filter((row) => isLiveTransaction(row) && (row.kind === "expense" || row.kind === "reimbursement"))
+    .filter((row) => {
+      const at = new Date(row.occurred_at);
+      const label = `${row.description_ar} ${row.description_en}`;
+      return at >= from && at <= to && (label.includes(name) || name.includes(label.slice(0, 12)));
+    })
+    .reduce((sum, row) => sum + Math.abs(row.amount_minor), 0);
+
+  const buildRows = (period: "week" | "month") => {
+    const from = period === "week" ? weekStart : monthStart;
+    const to = period === "week" ? weekEnd : monthEnd;
+    const source = rules.filter((rule) => period === "week" ? isWeeklyBudget(rule) : !isWeeklyBudget(rule));
+    return source.map((rule) => {
+      const limit = period === "week"
+        ? (rule.amount_minor || Math.round((rule.total_minor || 0) / 4) || 0)
+        : (rule.amount_minor || rule.total_minor || 0);
+      const spent = spendBetween(from, to, rule.name) || (period === "month" ? rule.paid_minor : 0);
+      const safeLimit = Math.max(limit, 1);
+      return {
+        rule,
+        from,
+        to,
+        spent,
+        limit: limit || spent,
+        progress: Math.min(100, Math.round((spent / safeLimit) * 100)),
+        remain: Math.max(0, (limit || spent) - spent),
+      };
+    });
+  };
+  const weekly = buildRows("week");
+  const monthly = buildRows("month");
+  const monthSpent = monthly.reduce((sum, row) => sum + row.spent, 0);
+  const monthLimit = monthly.reduce((sum, row) => sum + row.limit, 0);
+
+  const remove = async (ruleId: string) => {
+    if (!window.confirm(locale === "ar" ? "حذف هذه الميزانية؟" : "Delete this budget?")) return;
+    setWorking(true);
+    try {
+      const response = await apiFetch("/api/dashboard", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "deletePersonalRule", idempotencyKey: crypto.randomUUID(), ruleId }),
+      });
+      const result = await response.json() as Partial<DashboardData> & { error?: string };
+      if (!response.ok) throw new Error(dashboardError(result.error ?? "DELETE_FAILED", locale));
+      onChanged({}, { sync: "force" });
+    } catch (caught) {
+      window.alert(caught instanceof Error ? caught.message : "DELETE_FAILED");
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  if (detail) {
+    const from = detail.period === "week" ? weekStart : monthStart;
+    const to = detail.period === "week" ? weekEnd : monthEnd;
+    const limit = detail.period === "week" ? detail.rule.amount_minor : (detail.rule.amount_minor || detail.rule.total_minor || 0);
+    const rows = sortTransactionsNewest(
+      data.transactions.filter((row) => {
+        if (!isLiveTransaction(row) || !(row.kind === "expense" || row.kind === "reimbursement")) return false;
+        const at = new Date(row.occurred_at);
+        const label = `${row.description_ar} ${row.description_en}`;
+        return at >= from && at <= to && label.includes(detail.rule.name);
+      })
+    );
+    const spent = rows.reduce((sum, row) => sum + Math.abs(row.amount_minor), 0);
+    const days = Math.max(1, Math.round((to.getTime() - from.getTime()) / 86400000) + 1);
+    let running = 0;
+    const spark = Array.from({ length: days }, (_, index) => {
+      const day = new Date(from);
+      day.setDate(from.getDate() + index);
+      const key = day.toISOString().slice(0, 10);
+      running += rows.filter((row) => String(row.occurred_at).slice(0, 10) === key).reduce((sum, row) => sum + Math.abs(row.amount_minor), 0);
+      return running;
+    });
+    const category = fbCategoryForName(detail.rule.name);
+    const Icon = category?.icon ?? PiggyBank;
+    return (
+      <div className="fb-txns-page">
+        <article className="fb-card fb-ledger-card fb-txns-list">
+          <div className="fb-ledger-head">
+            <button type="button" className="fb-ledger-more" onClick={() => setDetail(null)}>‹</button>
+            <div className="fb-budget-detail-title">
+              <i className="fb-cat-icon" style={{ background: category?.color ?? "#7e57c2" }}><Icon size={16} /></i>
+              <strong>{detail.rule.name}</strong>
+              <small>{fbTxnDate(from.toISOString())} — {fbTxnDate(to.toISOString())}</small>
+            </div>
+            <span />
+          </div>
+          <div className="fb-budget-chart">
+            <BalanceSpark points={spark.length > 1 ? spark : [0, spent]} />
+            <div className="fb-budget-chart-meta">
+              <span>{locale === "ar" ? "الحد" : "Limit"}: {formatMoney(limit, currency, locale)}</span>
+              <span>{locale === "ar" ? "المصروف" : "Spent"}: {formatMoney(spent, currency, locale)}</span>
+            </div>
+          </div>
+          <div className="fb-ledger-total">
+            <span>{locale === "ar" ? `معاملات: ${rows.length}` : `Transactions: ${rows.length}`}</span>
+            <b className="amount-negative">{formatMoney(-spent, currency, locale)}</b>
+          </div>
+          <FbLedgerRows rows={rows} data={data} locale={locale} onChanged={onChanged} />
+        </article>
+      </div>
+    );
+  }
+
+  const section = (period: "week" | "month", title: string, rows: ReturnType<typeof buildRows>, offset: number, setOffset: (fn: (n: number) => number) => void) => (
+    <section className="fb-card fb-budget-section">
+      <div className="fb-ledger-month">
+        <button type="button" onClick={() => setOffset((n) => n - 1)}>‹</button>
+        <strong>{title}</strong>
+        <button type="button" onClick={() => setOffset((n) => n + 1)}>›</button>
+        <button type="button" className="text-link" onClick={() => setCreating(period)}>+ {locale === "ar" ? "ميزانية" : "Budget"}</button>
+      </div>
+      {rows.map((row) => {
+        const category = fbCategoryForName(row.rule.name);
+        const Icon = category?.icon ?? PiggyBank;
+        return (
+          <article key={row.rule.id} className="fb-budget-card">
+            <button type="button" className="fb-budget-main" onClick={() => setDetail({ rule: row.rule, period })}>
+              <header>
+                <div className="fb-budget-name">
+                  <i className="fb-cat-icon" style={{ background: category?.color ?? "#43a047" }}><Icon size={14} /></i>
+                  <strong>{row.rule.name}</strong>
+                </div>
+                <span>{row.progress}%</span>
+              </header>
+              <small>{fbTxnDate(row.from.toISOString())} — {fbTxnDate(row.to.toISOString())}</small>
+              <div className="fb-debt-progress"><span style={{ width: `${row.progress}%`, background: row.progress >= 90 ? "#e53935" : "#43a047" }} /></div>
+              <div className="fb-budget-amounts">
+                <span>{formatMoney(row.limit, currency, locale)}</span>
+                <b className="amount-negative">{formatMoney(row.spent, currency, locale)}</b>
+                <b>{formatMoney(row.remain, currency, locale)}</b>
+              </div>
+              <p>{locale === "ar" ? "المبلغ المتبقي:" : "Remaining:"} <strong>{formatMoney(row.remain, currency, locale)}</strong></p>
+            </button>
+            <div className="fb-budget-actions">
+              <button type="button" onClick={() => setEditing(row.rule)} aria-label={locale === "ar" ? "تعديل" : "Edit"} disabled={working}><Pencil size={15} /></button>
+              <button type="button" onClick={() => void remove(row.rule.id)} aria-label={locale === "ar" ? "حذف" : "Delete"} disabled={working}><Trash2 size={15} /></button>
+            </div>
+          </article>
+        );
+      })}
+      {!rows.length ? <p className="modal-note">{locale === "ar" ? "لا ميزانيات في هذا القسم." : "No budgets in this section."}</p> : null}
+      {period === "month" && rows.length ? (
+        <div className="fb-ledger-total"><b>{formatMoney(monthLimit, currency, locale)} / {formatMoney(monthSpent, currency, locale)}</b></div>
+      ) : null}
+      <span className="fb-budget-offset-hint">{offset === 0 ? "" : (locale === "ar" ? `إزاحة: ${offset}` : `Offset: ${offset}`)}</span>
+    </section>
+  );
+
+  return (
+    <div className="fb-budgets-page">
+      {section("week", locale === "ar" ? "الميزانيات الأسبوعية" : "Weekly budgets", weekly, weekOffset, setWeekOffset)}
+      {section("month", locale === "ar" ? "الميزانيات الشهرية" : "Monthly budgets", monthly, monthOffset, setMonthOffset)}
+      {(creating || editing) ? (
+        <BudgetEditModal
+          data={data}
+          locale={locale}
+          period={creating ?? (editing && isWeeklyBudget(editing) ? "week" : "month")}
+          existing={editing}
+          onClose={() => { setCreating(null); setEditing(null); }}
+          onSaved={(patch) => { onChanged(patch, { sync: "force" }); setCreating(null); setEditing(null); }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function BudgetEditModal({ data, locale, period, existing, onClose, onSaved }: {
+  data: DashboardData;
+  locale: Locale;
+  period: "week" | "month";
+  existing: NonNullable<DashboardData["personalRules"]>[number] | null;
+  onClose: () => void;
+  onSaved: (patch: Partial<DashboardData>) => void;
+}) {
+  const personal = data.spaces.find((space) => space.type === "personal") ?? data.spaces[0];
+  const categories = FB_CATEGORIES.filter((item) => item.kind === "expense");
+  const [amount, setAmount] = useState(existing ? String(currencyMajor(existing.amount_minor, personal?.currency ?? "OMR")) : "");
+  const [categoryId, setCategoryId] = useState(() => {
+    const match = categories.find((item) => existing && (existing.name.includes(item.ar) || existing.name.includes(item.en)));
+    return match?.id ?? categories[0]?.id ?? "fun";
+  });
+  const [spaceId, setSpaceId] = useState(existing?.space_id ?? personal?.id ?? "");
+  const [duration, setDuration] = useState(period === "week" ? "week" : "month");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const selected = categories.find((item) => item.id === categoryId);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!personal && !spaceId) {
+      setError(locale === "ar" ? "أنشئ حساباً أولاً." : "Create an account first.");
+      return;
+    }
+    const value = Number(amount);
+    if (!(value > 0)) {
+      setError(locale === "ar" ? "أدخل مبلغ الميزانية." : "Enter the budget amount.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const name = locale === "ar" ? (selected?.ar ?? "ميزانية") : (selected?.en ?? "Budget");
+      const category = duration === "week" ? "week" : (selected?.id ?? "month");
+      const startsAt = todayDateInput();
+      const body = existing
+        ? {
+            action: "updatePersonalRule",
+            idempotencyKey: crypto.randomUUID(),
+            ruleId: existing.id,
+            name,
+            amountMode: "fixed",
+            schedule: "monthly",
+            amount: value.toFixed(3),
+            dueDay: existing.due_day || 1,
+            startsAt: existing.starts_at || startsAt,
+            durationMonths: duration === "week" ? 0 : 1,
+            category,
+          }
+        : {
+            action: "addPersonalRule",
+            idempotencyKey: crypto.randomUUID(),
+            spaceId: spaceId || personal!.id,
+            kind: "expense",
+            name,
+            amountMode: "fixed",
+            schedule: "monthly",
+            amount: value.toFixed(3),
+            dueDay: 1,
+            startsAt,
+            durationMonths: duration === "week" ? 0 : 1,
+            category,
+          };
+      const response = await apiFetch("/api/dashboard", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const result = await response.json() as Partial<DashboardData> & { error?: string };
+      if (!response.ok) throw new Error(dashboardError(result.error ?? "SAVE_FAILED", locale));
+      onSaved(result);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "SAVE_FAILED");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal title={existing ? (locale === "ar" ? "تحرير الميزانية" : "Edit budget") : (locale === "ar" ? "إنشاء ميزانية جديدة" : "Create new budget")} onClose={onClose}>
+      <form className="modal-form add-txn-modal" onSubmit={(event) => void submit(event)}>
+        <p className="modal-note">{duration === "week" ? (locale === "ar" ? "المعدل: الميزانية الأسبوعية" : "Frequency: weekly budget") : (locale === "ar" ? "المعدل: الميزانية الشهرية" : "Frequency: monthly budget")}</p>
+        <label>
+          <span>{locale === "ar" ? "مبلغ الميزانية" : "Budget amount"}</span>
+          <input inputMode="decimal" required value={amount} onChange={(event) => setAmount(event.target.value)} />
+        </label>
+        <label>
+          <span>{locale === "ar" ? "الفئة" : "Category"}</span>
+          <select value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
+            {categories.map((item) => <option key={item.id} value={item.id}>{locale === "ar" ? item.ar : item.en}</option>)}
+          </select>
+        </label>
+        <label>
+          <span>{locale === "ar" ? "الحساب" : "Account"}</span>
+          <select value={spaceId} onChange={(event) => setSpaceId(event.target.value)}>
+            <option value={personal?.id ?? ""}>{locale === "ar" ? "جميع الحسابات" : "All accounts"}</option>
+            {data.spaces.filter((space) => (space.status ?? "active") !== "archived").map((space) => (
+              <option key={space.id} value={space.id}>{nameOf(space, locale)}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span>{locale === "ar" ? "المدة" : "Duration"}</span>
+          <select value={duration} onChange={(event) => setDuration(event.target.value as "week" | "month")}>
+            <option value="week">{locale === "ar" ? "1 أسبوع" : "1 week"}</option>
+            <option value="month">{locale === "ar" ? "1 شهر" : "1 month"}</option>
+          </select>
+        </label>
+        {error ? <p className="form-error">{error}</p> : null}
+        <div className="fb-add-actions">
+          <button type="button" className="text-link" onClick={onClose}>{locale === "ar" ? "إلغاء" : "Cancel"}</button>
+          <button type="submit" className="primary-button" disabled={saving}>{saving ? (locale === "ar" ? "جارٍ الحفظ…" : "Saving…") : (locale === "ar" ? "حفظ" : "Save")}</button>
+        </div>
+      </form>
+    </Modal>
+  );
 }
 
 function CreditCardsView({ data, locale, onAddExpense, onChanged }: {
