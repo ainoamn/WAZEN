@@ -3309,6 +3309,10 @@ html[data-theme="dark"] .fb-debt-card,
 html[data-theme="dark"] .fb-debt-total { background: var(--surface); }
 html[data-theme="dark"] .fb-debt-actions button { background: rgba(255,255,255,.06); color: #c5ced8; }
 
+.fb-calendar-page { display: grid; gap: 12px; }
+.fb-cal-card { padding: 12px 14px; }
+.fb-cal-head-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.fb-cal-head-row h3 { margin: 0; font-size: 16px; text-transform: capitalize; }
 .fb-cal-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
@@ -3316,10 +3320,10 @@ html[data-theme="dark"] .fb-debt-actions button { background: rgba(255,255,255,.
 }
 .fb-cal-head { text-align: center; font-size: 11px; color: var(--muted); font-weight: 700; padding: 4px 0; }
 .fb-cal-cell {
-  min-height: 64px;
+  min-height: 72px;
   border: 0;
   border-radius: 10px;
-  background: #f5f7fb;
+  background: #fff;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -3328,11 +3332,29 @@ html[data-theme="dark"] .fb-debt-actions button { background: rgba(255,255,255,.
   cursor: pointer;
   font: inherit;
   color: inherit;
+  box-shadow: 0 0 0 1px #eeeeee;
+  position: relative;
 }
-.fb-cal-cell.is-empty { background: transparent; cursor: default; }
-.fb-cal-cell.is-selected { outline: 2px solid var(--fast-blue); background: #e8eaf6; }
-.fb-cal-cell b { font-size: 12px; }
-.fb-cal-cell small { font-size: 10px; direction: ltr; unicode-bidi: plaintext; }
+.fb-cal-cell.is-empty { background: transparent; cursor: default; box-shadow: none; }
+.fb-cal-cell.is-selected { outline: 2px solid #2196f3; background: #e3f2fd; }
+.fb-cal-cell b { font-size: 13px; font-weight: 600; }
+.fb-cal-cell small { font-size: 10px; direction: ltr; unicode-bidi: plaintext; font-weight: 600; }
+.fb-cal-dots { position: absolute; top: 4px; inset-inline-end: 6px; display: flex; gap: 3px; }
+.fb-cal-dots i, .fb-cal-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.fb-cal-dots i.is-in, .fb-cal-dot.is-in { background: #43a047; }
+.fb-cal-dots i.is-out, .fb-cal-dot.is-out { background: #e53935; }
+.fb-cal-day { padding: 14px 16px; display: grid; gap: 10px; }
+.fb-cal-day-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.fb-cal-day-head h3 { margin: 0 0 6px; font-size: 15px; text-transform: capitalize; }
+.fb-cal-day-totals { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; font-size: 13px; }
+.fb-cal-day-totals span, .fb-cal-day-totals b { direction: ltr; unicode-bidi: plaintext; display: inline-flex; align-items: center; gap: 6px; }
+.fb-cal-day-list { display: grid; gap: 0; }
+.fb-cal-txn { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 10px; align-items: center; width: 100%; border: 0; background: transparent; text-align: start; font: inherit; color: inherit; padding: 10px 4px; border-bottom: 1px solid #f3f3f3; cursor: pointer; border-inline-start: 3px solid #e53935; }
+.fb-cal-txn.is-in { border-inline-start-color: #43a047; }
+.fb-cal-txn strong { display: block; font-size: 14px; font-weight: 500; }
+.fb-cal-txn small { display: block; color: #9e9e9e; font-size: 12px; margin-top: 2px; }
+.fb-cal-txn b { direction: ltr; unicode-bidi: plaintext; white-space: nowrap; }
+.fb-cal-day .secondary-button.danger { color: #e53935; }
 .fb-charts-page { display: grid; gap: 12px; }
 .fb-report-form { display: grid; gap: 12px; padding: 16px; }
 .fb-report-title { margin: 0; font-size: 16px; }

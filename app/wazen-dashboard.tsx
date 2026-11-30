@@ -19,7 +19,6 @@ import { HouseholdFamilyPanel } from "../components/household/household-family";
 import { WalletForecastPanel } from "../components/forecast/wallet-forecast";
 import { projectCashflow } from "../lib/wallet-forecast";
 import {
-  FbCalendarPage,
   FbChartsPage,
   FbFinanceAlerts,
   FbImportExportPage,
@@ -1810,6 +1809,7 @@ export function WazenDashboard() {
   const [withdrawMemberId, setWithdrawMemberId] = useState("");
   const [editingExpenseId, setEditingExpenseId] = useState("");
   const [txnInitialKind, setTxnInitialKind] = useState<"expense" | "income" | "contribution" | "reimbursement" | undefined>(undefined);
+  const [txnInitialDate, setTxnInitialDate] = useState<string | undefined>(undefined);
   const [budgetHint, setBudgetHint] = useState<{ name: string; remainMinor: number; currency: string; categoryId?: string } | null>(null);
   const [toast, setToast] = useState("");
   const [upgradeNotice, setUpgradeNotice] = useState<{ title: string; text: string } | null>(null);
@@ -2456,7 +2456,18 @@ export function WazenDashboard() {
               onChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث الهدف" : "Goal updated"); }}
             />
           )}
-          {activeView === "calendar" && <FbCalendarPage data={scopedDashboard} locale={locale} />}
+          {activeView === "calendar" && (
+            <CalendarView
+              data={scopedDashboard}
+              locale={locale}
+              onChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث العملية" : "Transaction updated"); }}
+              onAdd={(kind, date) => {
+                setTxnInitialDate(date);
+                setTxnInitialKind(kind);
+                setModal("transaction");
+              }}
+            />
+          )}
           {activeView === "net_worth" && <FbNetWorthPage data={mainData ?? data} locale={locale} />}
           {activeView === "charts_categories" && (viewLocked
             ? <UpgradeGate locale={locale} title={locale === "ar" ? "الرسوم تستدعي ترقية" : "Charts need upgrade"} text={locale === "ar" ? "الرسوم البيانية غير مضمّنة في باقتك." : "Charts are not on your plan."} />
@@ -2524,13 +2535,15 @@ export function WazenDashboard() {
           locale={locale}
           preferredSpaceId={preferredTxnSpaceId}
           initialKind={txnInitialKind}
+          initialDate={txnInitialDate}
           budgetHint={budgetHint}
-          onClose={() => { setModal(null); setTxnInitialKind(undefined); setBudgetHint(null); }}
+          onClose={() => { setModal(null); setTxnInitialKind(undefined); setTxnInitialDate(undefined); setBudgetHint(null); }}
           onSaved={(next, options) => {
           acceptWrite(next, options);
           if (!options?.keepOpen) {
           setModal(null);
             setTxnInitialKind(undefined);
+            setTxnInitialDate(undefined);
             setBudgetHint(null);
           }
           flash(locale === "ar" ? "تم تسجيل العملية وتحديث بيانات العضو" : "Transaction saved and member ledger updated");
@@ -5031,6 +5044,150 @@ function ScheduledView({ data, locale }: { data: DashboardData; locale: Locale }
           </div>
           <button type="button" className="text-link fb-filter-cancel" onClick={clearFilters}>{locale === "ar" ? "إلغاء" : "Clear"}</button>
         </aside>
+      ) : null}
+    </div>
+  );
+}
+
+function CalendarView({ data, locale, onChanged, onAdd }: {
+  data: DashboardData;
+  locale: Locale;
+  onChanged: WritePatch;
+  onAdd: (kind: "expense" | "income" | "contribution", date: string) => void;
+}) {
+  const now = new Date();
+  const [cursor, setCursor] = useState(() => new Date(now.getFullYear(), now.getMonth(), 1));
+  const year = cursor.getFullYear();
+  const month = cursor.getMonth();
+  const keyPrefix = `${year}-${String(month + 1).padStart(2, "0")}`;
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const startWeekday = new Date(year, month, 1).getDay();
+  const [selected, setSelected] = useState(() => {
+    if (now.getFullYear() === year && now.getMonth() === month) return now.getDate();
+    return 1;
+  });
+  const [editing, setEditing] = useState<Transaction | null>(null);
+  const currency = data.spaces[0]?.currency ?? "OMR";
+
+  type DayAgg = { net: number; income: number; expense: number; hasIn: boolean; hasOut: boolean };
+  const byDay = new Map<number, DayAgg>();
+  for (const txn of data.transactions.filter((row) => isLiveTransaction(row) && row.occurred_at.startsWith(keyPrefix))) {
+    const day = Number(txn.occurred_at.slice(8, 10));
+    const prev = byDay.get(day) ?? { net: 0, income: 0, expense: 0, hasIn: false, hasOut: false };
+    const positive = ["income", "contribution"].includes(txn.kind);
+    const amount = Math.abs(txn.amount_minor);
+    if (positive) {
+      prev.income += amount;
+      prev.net += amount;
+      prev.hasIn = true;
+    } else if (txn.kind === "expense" || txn.kind === "reimbursement") {
+      prev.expense += amount;
+      prev.net -= amount;
+      prev.hasOut = true;
+    }
+    byDay.set(day, prev);
+  }
+
+  const selectedKey = `${keyPrefix}-${String(selected).padStart(2, "0")}`;
+  const dayTxns = data.transactions
+    .filter((row) => isLiveTransaction(row) && row.occurred_at.startsWith(selectedKey))
+    .sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
+  const dayIncome = dayTxns.filter((row) => ["income", "contribution"].includes(row.kind)).reduce((sum, row) => sum + Math.abs(row.amount_minor), 0);
+  const dayExpense = dayTxns.filter((row) => row.kind === "expense" || row.kind === "reimbursement").reduce((sum, row) => sum + Math.abs(row.amount_minor), 0);
+  const dayNet = dayIncome - dayExpense;
+  const selectedDate = new Date(year, month, selected);
+  const dayTitle = selectedDate.toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+  const monthLabel = cursor.toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB", { month: "long", year: "numeric" });
+  const weekHeads = locale === "ar" ? ["اثن", "ثلا", "أرب", "خمي", "جمع", "سبت", "أحد"] : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const cells: Array<number | null> = [];
+  for (let i = 0; i < ((startWeekday + 6) % 7); i += 1) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d += 1) cells.push(d);
+
+  return (
+    <div className="fb-calendar-page">
+      <article className="fb-card fb-cal-card">
+        <div className="fb-cal-head-row">
+          <h3>{monthLabel}</h3>
+          <div className="section-title-actions">
+            <button type="button" className="secondary-button compact" onClick={() => { const next = new Date(year, month - 1, 1); setCursor(next); setSelected(1); }}>‹</button>
+            <button type="button" className="secondary-button compact" onClick={() => { const next = new Date(year, month + 1, 1); setCursor(next); setSelected(1); }}>›</button>
+          </div>
+        </div>
+        <div className="fb-cal-grid">
+          {weekHeads.map((d) => <span key={d} className="fb-cal-head">{d}</span>)}
+          {cells.map((day, index) => {
+            const agg = day ? byDay.get(day) : undefined;
+            return (
+              <button
+                type="button"
+                key={`${index}-${day}`}
+                className={`fb-cal-cell${!day ? " is-empty" : ""}${day === selected ? " is-selected" : ""}`}
+                disabled={!day}
+                onClick={() => day && setSelected(day)}
+              >
+                {day ? (
+                  <>
+                    <span className="fb-cal-dots" aria-hidden>
+                      {agg?.hasOut ? <i className="is-out" /> : null}
+                      {agg?.hasIn ? <i className="is-in" /> : null}
+                    </span>
+                    <b>{day}</b>
+                    {agg ? <small className={agg.net < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(agg.net, currency, locale)}</small> : null}
+                  </>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      </article>
+
+      <article className="fb-card fb-cal-day">
+        <header className="fb-cal-day-head">
+          <div>
+            <h3>{dayTitle}</h3>
+            <div className="fb-cal-day-totals">
+              <span><i className="fb-cal-dot is-in" />{formatMoney(dayIncome, currency, locale)}</span>
+              <span><i className="fb-cal-dot is-out" />{formatMoney(-dayExpense, currency, locale)}</span>
+              <b className={dayNet < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(dayNet, currency, locale)}</b>
+            </div>
+          </div>
+          <div className="section-title-actions">
+            <button type="button" className="secondary-button compact" onClick={() => onAdd("income", selectedKey)}><Plus size={14} /></button>
+            <button type="button" className="secondary-button compact danger" onClick={() => onAdd("expense", selectedKey)} aria-label={locale === "ar" ? "مصروف" : "Expense"}>−</button>
+          </div>
+        </header>
+        <div className="fb-cal-day-list">
+          {dayTxns.map((txn) => {
+            const positive = ["income", "contribution"].includes(txn.kind);
+            const category = fbCategoryForName(transactionName(txn, locale));
+            const Icon = category?.icon ?? (positive ? CircleDollarSign : ReceiptText);
+            const space = data.spaces.find((item) => item.id === txn.space_id);
+            const time = txn.occurred_at.includes("T") ? txn.occurred_at.slice(11, 16) : "";
+            return (
+              <button type="button" key={txn.id} className={`fb-cal-txn${positive ? " is-in" : " is-out"}`} onClick={() => setEditing(txn)}>
+                <i className="fb-cat-icon" style={{ background: category?.color ?? (positive ? "#43a047" : "#e53935") }}><Icon size={14} /></i>
+                <div>
+                  <strong>{transactionName(txn, locale)}</strong>
+                  <small>{space ? nameOf(space, locale) : "—"}{time ? ` · ${time}` : ""}</small>
+                </div>
+                <b className={positive ? "amount-positive" : "amount-negative"}>
+                  {formatMoney(positive ? Math.abs(txn.amount_minor) : -Math.abs(txn.amount_minor), space?.currency ?? currency, locale)}
+                </b>
+              </button>
+            );
+          })}
+          {!dayTxns.length ? <p className="modal-note">{locale === "ar" ? "لم يتم إيجاد أي معاملات" : "No transactions found"}</p> : null}
+        </div>
+      </article>
+
+      {editing ? (
+        <EditTransactionModal
+          data={data}
+          locale={locale}
+          transaction={editing}
+          onClose={() => setEditing(null)}
+          onSaved={(next) => { onChanged(next); setEditing(null); }}
+        />
       ) : null}
     </div>
   );
@@ -7721,11 +7878,12 @@ function TemplatesView({ locale, onUse }: { locale: Locale; onUse: (kind: "incom
   );
 }
 
-function TransactionModal({ data, locale, preferredSpaceId, initialKind, budgetHint, onClose, onSaved }: {
+function TransactionModal({ data, locale, preferredSpaceId, initialKind, initialDate, budgetHint, onClose, onSaved }: {
   data: DashboardData;
   locale: Locale;
   preferredSpaceId?: string;
   initialKind?: "expense" | "income" | "contribution" | "reimbursement";
+  initialDate?: string;
   budgetHint?: { name: string; remainMinor: number; currency: string; categoryId?: string } | null;
   onClose: () => void;
   onSaved: WritePatch;
@@ -7766,7 +7924,7 @@ function TransactionModal({ data, locale, preferredSpaceId, initialKind, budgetH
   const [sharedOnEveryone, setSharedOnEveryone] = useState("");
   const [remainderMemberIds, setRemainderMemberIds] = useState<string[]>([]);
   const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<string[]>([]);
-  const [occurredOn, setOccurredOn] = useState(todayDateInput());
+  const [occurredOn, setOccurredOn] = useState(initialDate && /^\d{4}-\d{2}-\d{2}$/.test(initialDate) ? initialDate : todayDateInput());
   const [showAdvanced, setShowAdvanced] = useState(false);
   const keepOpenRef = useRef(false);
   const members = data.members.filter((member) => member.space_id === spaceId && (member.status ?? "active") === "active");
