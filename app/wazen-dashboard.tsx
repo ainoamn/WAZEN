@@ -30,7 +30,6 @@ import {
   FbImportExportPage,
   FbNetWorthPage,
   FbOptionsPage,
-  FbSubscriptionsPage,
 } from "../components/fast/fb-pages";
 import { isPeriodLocked } from "../lib/accounting-periods";
 import { buildReportHtml, printWazenHtml, buildReceiptBodyHtml, buildReceiptQrDataUrl } from "../lib/reports";
@@ -2399,7 +2398,14 @@ export function WazenDashboard() {
               </div>)}
           {activeView === "transactions" && <TransactionsView data={scopedDashboard} locale={locale} onChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث العملية" : "Transaction updated"); }} />}
           {activeView === "scheduled" && <ScheduledView data={scopedDashboard} locale={locale} />}
-          {activeView === "subscriptions" && <FbSubscriptionsPage data={scopedDashboard} locale={locale} />}
+          {activeView === "subscriptions" && (
+            <SubscriptionsView
+              data={scopedDashboard}
+              locale={locale}
+              onAdd={() => { setTxnInitialKind("expense"); setModal("transaction"); }}
+              onChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث الاشتراك" : "Subscription updated"); }}
+            />
+          )}
           {activeView === "accounts" && (
             <FbAccountsPage
               data={mainData ?? data}
@@ -4942,6 +4948,138 @@ function ScheduledView({ data, locale }: { data: DashboardData; locale: Locale }
           <button type="button" className="text-link fb-filter-cancel" onClick={clearFilters}>{locale === "ar" ? "إلغاء" : "Clear"}</button>
         </aside>
       ) : null}
+    </div>
+  );
+}
+
+function isSubscriptionRule(rule: NonNullable<DashboardData["personalRules"]>[number]) {
+  const text = `${rule.category ?? ""} ${rule.name}`;
+  return rule.kind === "bill" || /اشتراك|subscription|\bsub\b|netflix|spotify|prime|youtube|disney/i.test(text);
+}
+
+function subscriptionCycle(dueDay: number, startsAt?: string | null) {
+  const now = new Date();
+  const day = Math.min(Math.max(dueDay || 1, 1), 28);
+  let start = new Date(now.getFullYear(), now.getMonth(), day);
+  if (start.getTime() > now.getTime()) start = new Date(now.getFullYear(), now.getMonth() - 1, day);
+  if (startsAt) {
+    const born = new Date(startsAt);
+    if (!Number.isNaN(born.getTime()) && born.getTime() > start.getTime()) start = born;
+  }
+  const end = new Date(start.getFullYear(), start.getMonth() + 1, day);
+  const span = Math.max(1, end.getTime() - start.getTime());
+  const pct = Math.min(100, Math.max(0, Math.round(((now.getTime() - start.getTime()) / span) * 100)));
+  return { start, end, pct };
+}
+
+function SubscriptionsView({ data, locale, onAdd, onChanged }: {
+  data: DashboardData;
+  locale: Locale;
+  onAdd: () => void;
+  onChanged: WritePatch;
+}) {
+  const [working, setWorking] = useState(false);
+  const currency = data.spaces.find((space) => space.type === "personal")?.currency ?? data.spaces[0]?.currency ?? "OMR";
+  const rules = (data.personalRules ?? []).filter((rule) => rule.status === "active" && rule.kind !== "income" && isSubscriptionRule(rule));
+  const fallback = rules.length ? rules : (data.personalRules ?? []).filter((rule) => rule.status === "active" && rule.kind === "expense" && (rule.schedule ?? "monthly") === "monthly");
+  const list = rules.length ? rules : fallback;
+  const monthly = list.reduce((sum, rule) => sum + Math.abs(rule.amount_minor), 0);
+  const avg = list.length ? Math.round(list.reduce((sum, rule) => sum + Math.abs(rule.amount_minor), 0) / list.length) : 0;
+  const months = Array.from({ length: 12 }, (_, index) => {
+    const date = new Date();
+    date.setDate(1);
+    date.setMonth(date.getMonth() - (11 - index));
+    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    const fromOcc = (data.personalOccurrences ?? [])
+      .filter((row) => list.some((rule) => rule.id === row.rule_id) && String(row.due_at).startsWith(key) && row.status !== "skipped")
+      .reduce((sum, row) => sum + Math.abs(row.expected_minor), 0);
+    return {
+      key,
+      label: date.toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB", { month: "short" }),
+      value: fromOcc || monthly,
+    };
+  });
+  const chartMax = Math.max(1, ...months.map((row) => row.value));
+  const remove = async (ruleId: string) => {
+    if (!window.confirm(locale === "ar" ? "حذف هذا الاشتراك؟" : "Delete this subscription?")) return;
+    setWorking(true);
+    onChanged({ personalRules: (data.personalRules ?? []).filter((row) => row.id !== ruleId), personalOccurrences: (data.personalOccurrences ?? []).filter((row) => row.rule_id !== ruleId) }, { sync: "soft" });
+    try {
+      const response = await apiFetch("/api/dashboard", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "deletePersonalRule", idempotencyKey: crypto.randomUUID(), ruleId }),
+      });
+      const result = await response.json() as Partial<DashboardData> & { error?: string };
+      if (!response.ok) throw new Error(dashboardError(result.error ?? "DELETE_FAILED", locale));
+      onChanged({}, { sync: "force" });
+    } catch (caught) {
+      window.alert(caught instanceof Error ? caught.message : "DELETE_FAILED");
+      onChanged({}, { sync: "force" });
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  return (
+    <div className="fb-subs-page">
+      <div className="fb-subs-top">
+        <article className="fb-card fb-subs-chart">
+          <div className="fb-col-chart fb-subs-bars">
+            {months.map((row) => (
+              <div key={row.key} className="fb-col">
+                <div className="fb-col-pair">
+                  <i className="is-out" style={{ height: `${Math.round((row.value / chartMax) * 120)}px` }} title={formatMoney(-row.value, currency, locale)} />
+                </div>
+                <small>{row.label}</small>
+              </div>
+            ))}
+          </div>
+        </article>
+        <article className="fb-card fb-subs-stats">
+          <div className="fb-subs-count">{list.length}</div>
+          <div className="fb-summary-row"><span>{locale === "ar" ? "الأيام الـ 30 القادمة" : "Next 30 days"}</span><b className="amount-negative">{formatMoney(-monthly, currency, locale)}</b></div>
+          <div className="fb-summary-row"><span>{locale === "ar" ? "المتوسط الشهري" : "Monthly average"}</span><b className="amount-negative">{formatMoney(-(avg || monthly), currency, locale)}</b></div>
+          <div className="fb-summary-row fb-summary-total"><span>{locale === "ar" ? "الأيام الـ 365 القادمة" : "Next 365 days"}</span><b className="amount-negative">{formatMoney(-monthly * 12, currency, locale)}</b></div>
+          <p className="modal-note">{locale === "ar" ? "تُضاف الاشتراكات إلى المعاملات المجدولة." : "Subscriptions are added to scheduled transactions."}</p>
+        </article>
+      </div>
+      <article className="fb-card fb-subs-list">
+        {list.map((rule) => {
+          const cycle = subscriptionCycle(rule.due_day, rule.starts_at);
+          const color = cycle.pct >= 85 ? "#e53935" : cycle.pct >= 60 ? "#fb8c00" : "#43a047";
+          const category = fbCategoryForName(`${rule.name} ${rule.category ?? ""}`);
+          const Icon = category?.icon ?? Sparkles;
+          const yearly = Math.abs(rule.amount_minor) * 12;
+          return (
+            <div key={rule.id} className="fb-sub-row">
+              <div className="fb-sub-head">
+                <div className="fb-sub-name">
+                  <strong>{rule.name}</strong>
+                  <i className="fb-cat-icon" style={{ background: category?.color ?? "#7e57c2" }}><Icon size={14} /></i>
+                </div>
+                <div className="fb-sub-actions">
+                  <button type="button" onClick={onAdd} aria-label={locale === "ar" ? "تعديل" : "Edit"} disabled={working}><Pencil size={16} /></button>
+                  <button type="button" onClick={() => void remove(rule.id)} aria-label={locale === "ar" ? "حذف" : "Delete"} disabled={working}><Trash2 size={16} /></button>
+                </div>
+              </div>
+              <small>{fbTxnDate(cycle.start.toISOString())} — {fbTxnDate(cycle.end.toISOString())} · {cycle.pct}%</small>
+              <div className="fb-debt-progress"><span style={{ width: `${cycle.pct}%`, background: color }} /></div>
+              <div className="fb-sub-meta">
+                <b>{formatMoney(rule.amount_minor, currency, locale)} {locale === "ar" ? "كل شهر" : "every month"}</b>
+                <span>{formatMoney(rule.amount_minor, currency, locale)} / {locale === "ar" ? "شهر" : "mo"} = {formatMoney(yearly, currency, locale)} / {locale === "ar" ? "سنة" : "yr"}</span>
+              </div>
+            </div>
+          );
+        })}
+        {!list.length ? (
+          <div className="empty-state">
+            <Sparkles size={22} />
+            <span>{locale === "ar" ? "لا اشتراكات بعد. أضف نفقة وفعّل «هل هو اشتراك؟»." : "No subscriptions yet. Add an expense and enable “Is it a subscription?”."}</span>
+            <button type="button" className="primary-button" onClick={onAdd}><Plus size={16} />{locale === "ar" ? "اشتراك جديد" : "New subscription"}</button>
+          </div>
+        ) : null}
+      </article>
     </div>
   );
 }
