@@ -3309,6 +3309,26 @@ html[data-theme="dark"] .fb-debt-card,
 html[data-theme="dark"] .fb-debt-total { background: var(--surface); }
 html[data-theme="dark"] .fb-debt-actions button { background: rgba(255,255,255,.06); color: #c5ced8; }
 
+.fb-networth-page { display: grid; gap: 12px; }
+.fb-networth-top { display: grid; grid-template-columns: minmax(220px, 0.9fr) minmax(0, 1.4fr); gap: 12px; }
+.fb-networth-hero, .fb-networth-chart { padding: 14px 16px; display: grid; gap: 8px; }
+.fb-networth-hero h3, .fb-networth-chart h3, .fb-networth-col-head h3 { margin: 0; font-size: 15px; }
+.fb-networth-total { font-size: 28px; font-weight: 800; direction: ltr; unicode-bidi: plaintext; }
+.fb-networth-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.fb-networth-col { padding: 14px 16px; display: grid; gap: 14px; align-content: start; }
+.fb-networth-col.is-assets { border-top: 3px solid #43a047; }
+.fb-networth-col.is-liabilities { border-top: 3px solid #e53935; }
+.fb-networth-col-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.fb-networth-col-head b { direction: ltr; unicode-bidi: plaintext; font-size: 18px; }
+.fb-networth-section { display: grid; gap: 6px; }
+.fb-networth-sub { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: #616161; padding-inline-start: 8px; }
+.fb-networth-sub b { direction: ltr; unicode-bidi: plaintext; color: #212121; }
+.fb-networth-progress { display: grid; gap: 4px; padding: 4px 0 4px 8px; }
+.fb-networth-progress small { color: #9e9e9e; font-size: 11px; direction: ltr; unicode-bidi: plaintext; }
+.fb-debt-progress.is-debt span { background: #e53935; }
+@media (max-width: 900px) {
+  .fb-networth-top, .fb-networth-cols { grid-template-columns: 1fr; }
+}
 .fb-calendar-page { display: grid; gap: 12px; }
 .fb-cal-card { padding: 12px 14px; }
 .fb-cal-head-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }

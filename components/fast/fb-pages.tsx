@@ -531,34 +531,236 @@ export function FbCalendarPage({ data, locale }: { data: FbDashboardSlice; local
   );
 }
 
+type LocalPersonDebt = {
+  id: string;
+  kind: "debt" | "loan";
+  person: string;
+  amountMinor: number;
+  paidMinor: number;
+};
+
+function readLocalPersonDebts(): LocalPersonDebt[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem("wazen-person-debts");
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as LocalPersonDebt[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function isFbCreditCard(account: PersonalAccount) {
+  return account.kind === "credit" || /card|credit|بطاقة/i.test(`${account.kind} ${account.name}`);
+}
+
 export function FbNetWorthPage({ data, locale }: { data: FbDashboardSlice; locale: Locale }) {
+  const [personDebts] = useState<LocalPersonDebt[]>(() => readLocalPersonDebts());
   const currency = data.spaces[0]?.currency ?? "OMR";
-  const liquidity = data.spaces.reduce((sum, space) => sum + space.balance_minor, 0);
-  const holdings = (data.spaceHoldings ?? []).filter((row) => (row.status ?? "active") === "active").reduce((sum, row) => sum + row.amount_minor, 0);
-  const credits = data.members.reduce((sum, member) => sum + Math.max(0, member.paid_minor + member.extra_minor + Number(member.addon_minor ?? 0) - member.due_minor), 0);
-  const debts = data.members.reduce((sum, member) => sum + Math.max(0, member.due_minor - member.paid_minor), 0);
-  const assets = liquidity + holdings + credits;
-  const liabilities = debts;
+  const you = locale === "ar" ? "أنت" : "You";
+  const activeSpaces = data.spaces.filter((space) => (space.status ?? "active") !== "archived");
+  const creditCards = (data.personalAccounts ?? []).filter(isFbCreditCard);
+  const liquidity = activeSpaces.reduce((sum, space) => sum + Math.max(0, space.balance_minor), 0);
+  const holdingRows = (data.spaceHoldings ?? []).filter((row) => (row.status ?? "active") === "active");
+  const holdings = holdingRows.reduce((sum, row) => sum + row.amount_minor, 0);
+
+  const memberLoans = data.members
+    .map((member) => {
+      const remain = member.paid_minor + member.extra_minor + Number(member.addon_minor ?? 0) - member.due_minor;
+      return { id: member.id, name: member.display_name, remain, paid: member.paid_minor, due: member.due_minor };
+    })
+    .filter((row) => row.remain > 0);
+  const memberDebts = data.members
+    .map((member) => {
+      const remain = member.due_minor - member.paid_minor;
+      return { id: member.id, name: member.display_name, remain, paid: member.paid_minor, due: member.due_minor };
+    })
+    .filter((row) => row.remain > 0);
+
+  const personLoans = personDebts.filter((row) => row.kind === "loan").map((row) => ({
+    id: row.id,
+    name: row.person,
+    remain: Math.max(0, row.amountMinor - row.paidMinor),
+    paid: row.paidMinor,
+    due: row.amountMinor,
+  })).filter((row) => row.remain > 0 || row.due > 0);
+  const personOwed = personDebts.filter((row) => row.kind === "debt").map((row) => ({
+    id: row.id,
+    name: row.person,
+    remain: Math.max(0, row.amountMinor - row.paidMinor),
+    paid: row.paidMinor,
+    due: row.amountMinor,
+  })).filter((row) => row.remain > 0 || row.due > 0);
+
+  const lendingRows = [
+    ...memberLoans.map((row) => ({
+      id: `m-loan-${row.id}`,
+      title: locale === "ar" ? `${you} ➜ ${row.name}` : `${you} → ${row.name}`,
+      remain: row.remain,
+      progress: Math.min(100, Math.round((row.paid / Math.max(row.due, row.paid, 1)) * 100)),
+    })),
+    ...personLoans.map((row) => ({
+      id: `p-loan-${row.id}`,
+      title: locale === "ar" ? `${you} ➜ ${row.name}` : `${you} → ${row.name}`,
+      remain: row.remain,
+      progress: Math.min(100, Math.round((row.paid / Math.max(row.due, 1)) * 100)),
+    })),
+  ];
+  const debtRows = [
+    ...memberDebts.map((row) => ({
+      id: `m-debt-${row.id}`,
+      title: locale === "ar" ? `${row.name} ➜ ${you}` : `${row.name} → ${you}`,
+      remain: row.remain,
+      paid: row.paid,
+      due: row.due,
+      progress: Math.min(100, Math.round((row.paid / Math.max(row.due, 1)) * 100)),
+    })),
+    ...personOwed.map((row) => ({
+      id: `p-debt-${row.id}`,
+      title: locale === "ar" ? `${row.name} ➜ ${you}` : `${row.name} → ${you}`,
+      remain: row.remain,
+      paid: row.paid,
+      due: row.due,
+      progress: Math.min(100, Math.round((row.paid / Math.max(row.due, 1)) * 100)),
+    })),
+  ];
+
+  const lending = lendingRows.reduce((sum, row) => sum + row.remain, 0);
+  const debtsTotal = debtRows.reduce((sum, row) => sum + row.remain, 0);
+  const cardLiability = creditCards.reduce((sum, card) => sum + Math.max(0, -(card.balance_minor ?? card.opening_minor)), 0);
+  const assets = Math.max(0, liquidity) + holdings + lending;
+  const liabilities = debtsTotal + cardLiability;
   const net = assets - liabilities;
+
+  const dayNets = new Map<string, number>();
+  for (const txn of data.transactions.filter((row) => isLive(row))) {
+    const key = txn.occurred_at.slice(0, 10);
+    const signed = ["income", "contribution"].includes(txn.kind)
+      ? Math.abs(txn.amount_minor)
+      : (txn.kind === "expense" || txn.kind === "reimbursement" ? -Math.abs(txn.amount_minor) : 0);
+    dayNets.set(key, (dayNets.get(key) ?? 0) + signed);
+  }
+  const days: string[] = [];
+  const cursor = new Date();
+  for (let i = 29; i >= 0; i -= 1) {
+    const d = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() - i);
+    days.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
+  }
+  let running = net - days.reduce((sum, key) => sum + (dayNets.get(key) ?? 0), 0);
+  const series = days.map((key) => {
+    running += dayNets.get(key) ?? 0;
+    return { key, value: running, label: key.replace(/-/g, "/") };
+  });
+  const minV = Math.min(...series.map((row) => row.value));
+  const maxV = Math.max(...series.map((row) => row.value), minV + 1);
+  const span = Math.max(1, maxV - minV);
+  const points = series.map((row, index) => ({
+    x: series.length <= 1 ? 0 : (index / (series.length - 1)) * 320,
+    y: 120 - ((row.value - minV) / span) * 100,
+  }));
+  const line = points.map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`).join(" ");
+  const area = `${line} L${points[points.length - 1]?.x ?? 0},130 L0,130 Z`;
+
   return (
-    <div className="dashboard-stack fb-page">
-      <FbCard title={locale === "ar" ? "صافي الثروة" : "Net worth"}>
-        <div className="fb-summary-row fb-summary-total">
-          <span>{locale === "ar" ? "صافي الثروة" : "Net worth"}</span>
-          <b className={net < 0 ? "amount-negative" : "amount-positive"}>{money(net, currency, locale)}</b>
-        </div>
-        <p className="modal-note">{locale === "ar" ? "صافي الثروة = الأصول − الالتزامات" : "Net worth = assets − liabilities"}</p>
-      </FbCard>
-      <FbCard title={locale === "ar" ? "الأصول (+)" : "Assets (+)"}>
-        <div className="fb-summary-row"><span>{locale === "ar" ? "السيولة / المحافظ" : "Liquidity / wallets"}</span><b>{money(liquidity, currency, locale)}</b></div>
-        <div className="fb-summary-row"><span>{locale === "ar" ? "ودائع وممتلكات" : "Holdings"}</span><b>{money(holdings, currency, locale)}</b></div>
-        <div className="fb-summary-row"><span>{locale === "ar" ? "السلف (له)" : "Credits"}</span><b className="amount-positive">{money(credits, currency, locale)}</b></div>
-        <div className="fb-summary-row fb-summary-total"><span>{locale === "ar" ? "مجموع الأصول" : "Total assets"}</span><b>{money(assets, currency, locale)}</b></div>
-      </FbCard>
-      <FbCard title={locale === "ar" ? "الالتزامات (−)" : "Liabilities (−)"}>
-        <div className="fb-summary-row"><span>{locale === "ar" ? "ديون الأعضاء (عليه)" : "Member debts"}</span><b className="amount-negative">{money(-debts, currency, locale)}</b></div>
-        <div className="fb-summary-row fb-summary-total"><span>{locale === "ar" ? "مجموع الالتزامات" : "Total liabilities"}</span><b className="amount-negative">{money(-liabilities, currency, locale)}</b></div>
-      </FbCard>
+    <div className="dashboard-stack fb-page fb-networth-page">
+      <div className="fb-networth-top">
+        <article className="fb-card fb-networth-hero">
+          <h3>{locale === "ar" ? "صافي الثروة" : "Net worth"}</h3>
+          <b className={`fb-networth-total${net < 0 ? " amount-negative" : " amount-positive"}`}>{money(net, currency, locale)}</b>
+          <p className="modal-note">
+            {locale === "ar"
+              ? "صافي الثروة هو قيمة كل ما تملكه (الأصول) مطروحاً منه كل ما عليك (الالتزامات)."
+              : "Net worth is everything you own (assets) minus everything you owe (liabilities)."}
+          </p>
+        </article>
+        <article className="fb-card fb-networth-chart">
+          <h3>{locale === "ar" ? "صافي الثروة عبر الوقت" : "Net worth over time"}</h3>
+          <svg className="fb-area-svg" viewBox="0 0 320 130" preserveAspectRatio="none" aria-hidden>
+            <defs>
+              <linearGradient id="fbNetFill" x1="0" x2="0" y1="0" y2="1">
+                <stop offset="0%" stopColor="#43a047" stopOpacity="0.35" />
+                <stop offset="100%" stopColor="#43a047" stopOpacity="0.04" />
+              </linearGradient>
+            </defs>
+            <path d={area} fill="url(#fbNetFill)" />
+            <path d={line} fill="none" stroke="#43a047" strokeWidth="2.5" />
+          </svg>
+          <div className="fb-area-labels">
+            <span>{series[0]?.label}</span>
+            <span>{series[series.length - 1]?.label}</span>
+          </div>
+        </article>
+      </div>
+
+      <div className="fb-networth-cols">
+        <article className="fb-card fb-networth-col is-assets">
+          <header className="fb-networth-col-head">
+            <h3>{locale === "ar" ? "الأصول" : "Assets"}</h3>
+            <b className="amount-positive">{money(assets, currency, locale)}</b>
+          </header>
+
+          <section className="fb-networth-section">
+            <div className="fb-summary-row"><span>{locale === "ar" ? "السيولة / الاستثمارات" : "Liquidity / investments"}</span><b>{money(Math.max(0, liquidity), currency, locale)}</b></div>
+            {activeSpaces.slice(0, 8).map((space) => (
+              <div key={space.id} className="fb-networth-sub"><span>{spaceName(space, locale)}</span><b>{money(space.balance_minor, space.currency, locale)}</b></div>
+            ))}
+          </section>
+
+          <section className="fb-networth-section">
+            <div className="fb-summary-row"><span>{locale === "ar" ? "سلف" : "Lending"}</span><b className="amount-positive">{money(lending, currency, locale)}</b></div>
+            {lendingRows.map((row) => (
+              <div key={row.id} className="fb-networth-progress">
+                <div className="fb-summary-row"><span>{row.title}</span><b>{money(row.remain, currency, locale)}</b></div>
+                <div className="fb-debt-progress"><span style={{ width: `${row.progress}%` }} /></div>
+                <small>{row.progress}%</small>
+              </div>
+            ))}
+            {!lendingRows.length ? <p className="modal-note">{locale === "ar" ? "لا سلف مسجّلة." : "No lending yet."}</p> : null}
+          </section>
+
+          <section className="fb-networth-section">
+            <div className="fb-summary-row"><span>{locale === "ar" ? "الممتلكات" : "Properties"}</span><b>{money(holdings, currency, locale)}</b></div>
+            {holdingRows.map((row) => (
+              <div key={row.id} className="fb-networth-sub"><span>{row.name}</span><b>{money(row.amount_minor, currency, locale)}</b></div>
+            ))}
+            {!holdingRows.length ? <p className="modal-note">{locale === "ar" ? "أضف ممتلكات من إعداد المحفظة." : "Add holdings from wallet setup."}</p> : null}
+          </section>
+        </article>
+
+        <article className="fb-card fb-networth-col is-liabilities">
+          <header className="fb-networth-col-head">
+            <h3>{locale === "ar" ? "الالتزامات" : "Liabilities"}</h3>
+            <b className="amount-negative">{money(-liabilities, currency, locale)}</b>
+          </header>
+
+          <section className="fb-networth-section">
+            <div className="fb-summary-row"><span>{locale === "ar" ? "بطاقات الائتمان" : "Credit cards"}</span><b className="amount-negative">{money(-cardLiability, currency, locale)}</b></div>
+            {creditCards.map((card) => {
+              const bal = card.balance_minor ?? card.opening_minor;
+              return (
+                <div key={card.id} className="fb-networth-sub">
+                  <span>{card.name}</span>
+                  <b className={bal < 0 ? "amount-negative" : ""}>{money(bal < 0 ? bal : -Math.abs(bal), currency, locale)}</b>
+                </div>
+              );
+            })}
+            {!creditCards.length ? <p className="modal-note">{locale === "ar" ? "لا بطاقات ائتمان." : "No credit cards."}</p> : null}
+          </section>
+
+          <section className="fb-networth-section">
+            <div className="fb-summary-row"><span>{locale === "ar" ? "ديون" : "Debts"}</span><b className="amount-negative">{money(-debtsTotal, currency, locale)}</b></div>
+            {debtRows.map((row) => (
+              <div key={row.id} className="fb-networth-progress">
+                <div className="fb-summary-row"><span>{row.title}</span><b className="amount-negative">{money(-row.remain, currency, locale)}</b></div>
+                <div className="fb-debt-progress is-debt"><span style={{ width: `${row.progress}%` }} /></div>
+                <small>{row.progress}% · {money(row.paid, currency, locale)} / {money(row.due, currency, locale)}</small>
+              </div>
+            ))}
+            {!debtRows.length ? <p className="modal-note">{locale === "ar" ? "لا ديون مسجّلة." : "No debts yet."}</p> : null}
+          </section>
+        </article>
+      </div>
     </div>
   );
 }
