@@ -3204,6 +3204,18 @@ html[data-theme="dark"] .fast-metric-row div { background: rgba(255,255,255,.04)
 /* FastBudget trial-matched cards (overview + debts) */
 .app-shell.fast-shell .page-content { background: #f1f1f1; }
 .fb-overview { gap: 14px; }
+.fb-home { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.fb-home > .fb-alerts { grid-column: 1 / -1; }
+.fb-spark { width: 100%; height: 96px; display: block; }
+.fb-mini-accounts, .fb-mini-card, .fb-home-budget { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid #f3f3f3; }
+.fb-mini-accounts button { display: flex; justify-content: space-between; gap: 8px; width: 100%; border: 0; background: transparent; font: inherit; cursor: pointer; padding: 6px 0; }
+.fb-cash-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.fb-cash-table th, .fb-cash-table td { padding: 6px 4px; text-align: start; border-bottom: 1px solid #f3f3f3; }
+.fb-cash-table th:not(:first-child), .fb-cash-table td:not(:first-child) { text-align: end; direction: ltr; }
+.fb-week-chart { min-height: 120px; }
+@media (max-width: 980px) {
+  .fb-home { grid-template-columns: 1fr; }
+}
 .fb-card {
   background: #fff;
   border-radius: 14px;
