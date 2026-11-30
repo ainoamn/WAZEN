@@ -2549,7 +2549,7 @@ export function WazenDashboard() {
           flash(locale === "ar" ? "تم تسجيل العملية وتحديث بيانات العضو" : "Transaction saved and member ledger updated");
         }} />
       )}
-      {fabCanAdd && !modal ? (
+      {fabCanAdd && !modal && activeView !== "category_admin" ? (
         <div className="dashboard-fab" role="group" aria-label={locale === "ar" ? "إضافة سريعة" : "Quick add"}>
           <button
             type="button"
@@ -7771,46 +7771,290 @@ function fbCategoryForName(name: string) {
   return FB_CATEGORIES.find((item) => text.includes(item.ar.toLowerCase()) || text.includes(item.en.toLowerCase()));
 }
 
-const EXPENSE_GROUPS: Array<{ id: string; ar: string; en: string; ids: string[] }> = [
-  { id: "food", ar: "الطعام/المشروبات", en: "Food and drinks", ids: ["food", "dining"] },
-  { id: "shop", ar: "تسوّق", en: "Shopping", ids: ["shopping", "clothes"] },
-  { id: "move", ar: "وسائل النقل", en: "Transport", ids: ["transport", "fuel"] },
-  { id: "fun", ar: "ترفيه", en: "Entertainment", ids: ["fun", "gifts"] },
-  { id: "home", ar: "المنزل", en: "Home", ids: ["home"] },
-  { id: "family", ar: "عائلة", en: "Family", ids: ["family"] },
-  { id: "health", ar: "الصحة/الرياضة", en: "Health and sport", ids: ["health"] },
-  { id: "pets", ar: "حيوانات أليفة", en: "Pets", ids: ["pets"] },
-  { id: "travel", ar: "الرحلات", en: "Travel", ids: ["travel"] },
-  { id: "other", ar: "أخرى (مصاريف)", en: "Other expenses", ids: ["tech", "other-out"] },
+const EXPENSE_GROUPS: Array<{ id: string; ar: string; en: string; color: string; icon: typeof Landmark; ids: string[] }> = [
+  { id: "food", ar: "الطعام/المشروبات", en: "Food and drinks", color: "#fb8c00", icon: ShoppingBag, ids: ["food", "dining"] },
+  { id: "shop", ar: "تسوّق", en: "Shopping", color: "#8e24aa", icon: Gift, ids: ["shopping", "clothes"] },
+  { id: "move", ar: "وسائل النقل", en: "Transport", color: "#5c6bc0", icon: Bus, ids: ["transport", "fuel"] },
+  { id: "fun", ar: "ترفيه", en: "Entertainment", color: "#7e57c2", icon: Sparkles, ids: ["fun", "gifts"] },
+  { id: "home", ar: "المنزل", en: "Home", color: "#3949ab", icon: House, ids: ["home"] },
+  { id: "family", ar: "عائلة", en: "Family", color: "#8e24aa", icon: Users, ids: ["family"] },
+  { id: "health", ar: "الصحة/الرياضة", en: "Health and sport", color: "#e53935", icon: Heart, ids: ["health"] },
+  { id: "pets", ar: "حيوانات أليفة", en: "Pets", color: "#8d6e63", icon: PawPrint, ids: ["pets"] },
+  { id: "travel", ar: "الرحلات", en: "Travel", color: "#039be5", icon: Plane, ids: ["travel"] },
+  { id: "other", ar: "أخرى (مصاريف)", en: "Other expenses", color: "#757575", icon: ReceiptText, ids: ["tech", "other-out"] },
 ];
+
+const INCOME_GROUPS: Array<{ id: string; ar: string; en: string; color: string; icon: typeof Landmark; ids: string[] }> = [
+  { id: "fin", ar: "الإيرادات المالية", en: "Financial income", color: "#ef6c00", icon: Landmark, ids: ["bank-in", "salary", "contribution"] },
+  { id: "other-in-g", ar: "أخرى (إيرادات)", en: "Other income", color: "#00897b", icon: CircleDollarSign, ids: ["other-in"] },
+];
+
+const CAT_ICON_PICKS: Array<{ id: string; color: string; icon: typeof Landmark }> = [
+  { id: "landmark", color: "#ef6c00", icon: Landmark },
+  { id: "banknote", color: "#2e7d32", icon: Banknote },
+  { id: "dollar", color: "#00897b", icon: CircleDollarSign },
+  { id: "users", color: "#1565c0", icon: Users },
+  { id: "cart", color: "#fb8c00", icon: ShoppingBag },
+  { id: "utensils", color: "#f4511e", icon: Utensils },
+  { id: "bus", color: "#5c6bc0", icon: Bus },
+  { id: "fuel", color: "#6d4c41", icon: Fuel },
+  { id: "gift", color: "#8e24aa", icon: Gift },
+  { id: "house", color: "#3949ab", icon: House },
+  { id: "heart", color: "#e53935", icon: Heart },
+  { id: "paw", color: "#8d6e63", icon: PawPrint },
+  { id: "plane", color: "#039be5", icon: Plane },
+  { id: "sparkles", color: "#7e57c2", icon: Sparkles },
+  { id: "laptop", color: "#546e7a", icon: Laptop },
+  { id: "receipt", color: "#757575", icon: ReceiptText },
+  { id: "piggy", color: "#43a047", icon: PiggyBank },
+  { id: "wallet", color: "#1e88e5", icon: WalletCards },
+  { id: "card", color: "#c62828", icon: CreditCard },
+  { id: "target", color: "#00897b", icon: Target },
+  { id: "calendar", color: "#5c6bc0", icon: CalendarDays },
+  { id: "repeat", color: "#6d4c41", icon: Repeat2 },
+  { id: "scale", color: "#3949ab", icon: Scale },
+  { id: "camera", color: "#d81b60", icon: Camera },
+];
+
+type CustomCategory = {
+  id: string;
+  kind: "income" | "expense";
+  level: "main" | "sub";
+  parentId: string;
+  name: string;
+  color: string;
+  iconId: string;
+};
+
+const CUSTOM_CATS_KEY = "wazen-custom-categories";
+
+function readCustomCats(): CustomCategory[] {
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_CATS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as CustomCategory[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCustomCats(rows: CustomCategory[]) {
+  try { window.localStorage.setItem(CUSTOM_CATS_KEY, JSON.stringify(rows)); } catch { /* ignore */ }
+}
+
+function catIconById(iconId: string) {
+  return CAT_ICON_PICKS.find((item) => item.id === iconId) ?? CAT_ICON_PICKS[0]!;
+}
 
 function CategoriesView({ locale }: { locale: Locale }) {
   const [tab, setTab] = useState<"income" | "expense">("expense");
-  const [open, setOpen] = useState("food");
-  const income = FB_CATEGORIES.filter((item) => item.kind === "income");
+  const [open, setOpen] = useState<string>("food");
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const [custom, setCustom] = useState<CustomCategory[]>(() => (typeof window === "undefined" ? [] : readCustomCats()));
+  const [creating, setCreating] = useState<"main" | "sub" | null>(null);
+  const [name, setName] = useState("");
+  const [parentId, setParentId] = useState("");
+  const [iconId, setIconId] = useState("cart");
+  const [color, setColor] = useState("#fb8c00");
+  const [pickingIcon, setPickingIcon] = useState(false);
+
+  const persist = (next: CustomCategory[]) => {
+    setCustom(next);
+    writeCustomCats(next);
+  };
+
+  const builtinGroups = tab === "expense" ? EXPENSE_GROUPS : INCOME_GROUPS;
+  const customMains = custom.filter((row) => row.kind === tab && row.level === "main");
+  const groups = [
+    ...builtinGroups.map((group) => {
+      const Icon = group.icon;
+      const builtinKids = FB_CATEGORIES.filter((item) => group.ids.includes(item.id));
+      const customKids = custom.filter((row) => row.kind === tab && row.level === "sub" && row.parentId === group.id);
+      return {
+        id: group.id,
+        label: locale === "ar" ? group.ar : group.en,
+        color: group.color,
+        Icon,
+        kids: [
+          ...builtinKids.map((item) => ({ id: item.id, label: locale === "ar" ? item.ar : item.en, color: item.color, Icon: item.icon, custom: false })),
+          ...customKids.map((row) => {
+            const pick = catIconById(row.iconId);
+            return { id: row.id, label: row.name, color: row.color, Icon: pick.icon, custom: true };
+          }),
+        ],
+        custom: false,
+      };
+    }),
+    ...customMains.map((row) => {
+      const pick = catIconById(row.iconId);
+      const kids = custom.filter((item) => item.kind === tab && item.level === "sub" && item.parentId === row.id).map((item) => {
+        const child = catIconById(item.iconId);
+        return { id: item.id, label: item.name, color: item.color, Icon: child.icon, custom: true };
+      });
+      return { id: row.id, label: row.name, color: row.color, Icon: pick.icon, kids, custom: true };
+    }),
+  ];
+
+  const parentChoices = groups.map((group) => ({ id: group.id, label: group.label }));
+
+  const resetForm = () => {
+    setName("");
+    setParentId(groups[0]?.id ?? "");
+    setIconId(tab === "income" ? "banknote" : "cart");
+    setColor(tab === "income" ? "#2e7d32" : "#fb8c00");
+    setPickingIcon(false);
+  };
+
+  const openCreate = (level: "main" | "sub") => {
+    resetForm();
+    setCreating(level);
+    if (level === "sub") setParentId(open || groups[0]?.id || "");
+  };
+
+  const saveCategory = () => {
+    if (!name.trim() || !creating) return;
+    const pick = catIconById(iconId);
+    const row: CustomCategory = {
+      id: crypto.randomUUID(),
+      kind: tab,
+      level: creating,
+      parentId: creating === "sub" ? parentId : "",
+      name: name.trim(),
+      color: color || pick.color,
+      iconId,
+    };
+    persist([row, ...custom]);
+    if (creating === "main") setOpen(row.id);
+    else setOpen(row.parentId);
+    setCreating(null);
+    resetForm();
+  };
+
+  const removeCustom = (id: string) => {
+    persist(custom.filter((row) => row.id !== id && row.parentId !== id));
+    setMenuId(null);
+  };
+
+  const SelectedIcon = catIconById(iconId).icon;
+
   return (
-    <div className="dashboard-stack fb-page">
-      <article className="fb-card">
+    <div className="fb-categories-page">
+      <article className="fb-card fb-categories-card">
         <div className="fb-tabs">
-          <button type="button" className={tab === "income" ? "active" : ""} onClick={() => setTab("income")}>{locale === "ar" ? "إيرادات" : "Income"}</button>
-          <button type="button" className={tab === "expense" ? "active" : ""} onClick={() => setTab("expense")}>{locale === "ar" ? "مصاريف" : "Expenses"}</button>
+          <button type="button" className={tab === "income" ? "active" : ""} onClick={() => { setTab("income"); setOpen("fin"); setMenuId(null); }}>{locale === "ar" ? "إيرادات" : "Income"}</button>
+          <button type="button" className={tab === "expense" ? "active" : ""} onClick={() => { setTab("expense"); setOpen("food"); setMenuId(null); }}>{locale === "ar" ? "مصاريف" : "Expenses"}</button>
         </div>
-        {tab === "income" ? income.map((item) => {
-          const Icon = item.icon;
-          return <div key={item.id} className="fb-cat-row"><i className="fb-cat-icon" style={{ background: item.color }}><Icon size={15} /></i><strong>{locale === "ar" ? item.ar : item.en}</strong></div>;
-        }) : EXPENSE_GROUPS.map((group) => (
-          <div key={group.id}>
-            <button type="button" className="fb-menu-row" onClick={() => setOpen(open === group.id ? "" : group.id)}>
-              <strong>{locale === "ar" ? group.ar : group.en}</strong>
-              <ChevronDown size={16} />
-            </button>
-            {open === group.id ? FB_CATEGORIES.filter((item) => group.ids.includes(item.id)).map((item) => {
-              const Icon = item.icon;
-              return <div key={item.id} className="fb-cat-row"><i className="fb-cat-icon" style={{ background: item.color }}><Icon size={15} /></i><strong>{locale === "ar" ? item.ar : item.en}</strong></div>;
-            }) : null}
-          </div>
-        ))}
+        <div className="fb-cat-tree">
+          {groups.map((group) => {
+            const expanded = open === group.id;
+            const GroupIcon = group.Icon;
+            return (
+              <div key={group.id} className={`fb-cat-branch${expanded ? " is-open" : ""}`}>
+                <div className="fb-cat-main">
+                  <button type="button" className="fb-cat-main-btn" onClick={() => setOpen(expanded ? "" : group.id)}>
+                    <i className="fb-cat-icon" style={{ background: group.color }}><GroupIcon size={15} /></i>
+                    <strong>{group.label}</strong>
+                  </button>
+                  <div className="fb-cat-tools">
+                    <button type="button" className="item-mini" aria-label={locale === "ar" ? "المزيد" : "More"} onClick={() => setMenuId((current) => current === group.id ? null : group.id)}><MoreVertical size={16} /></button>
+                    <button type="button" className="item-mini" aria-label={locale === "ar" ? "طي/فتح" : "Expand"} onClick={() => setOpen(expanded ? "" : group.id)}><ChevronDown size={16} className={expanded ? "is-open" : ""} /></button>
+                  </div>
+                  {menuId === group.id ? (
+                    <div className="fb-ledger-menu">
+                      <button type="button" onClick={() => { setMenuId(null); openCreate("sub"); setParentId(group.id); }}>{locale === "ar" ? "تصنيف فرعي" : "Add subcategory"}</button>
+                      {group.custom ? <button type="button" onClick={() => removeCustom(group.id)}>{locale === "ar" ? "حذف" : "Delete"}</button> : null}
+                    </div>
+                  ) : null}
+                </div>
+                {expanded ? (
+                  <div className="fb-cat-subs">
+                    {group.kids.map((kid) => {
+                      const KidIcon = kid.Icon;
+                      return (
+                        <div key={kid.id} className="fb-cat-sub">
+                          <i className="fb-cat-icon" style={{ background: kid.color }}><KidIcon size={14} /></i>
+                          <strong>{kid.label}</strong>
+                          {kid.custom ? (
+                            <button type="button" className="item-mini" onClick={() => removeCustom(kid.id)} aria-label={locale === "ar" ? "حذف" : "Delete"}><Trash2 size={14} /></button>
+                          ) : (
+                            <button type="button" className="item-mini" aria-hidden><MoreVertical size={14} /></button>
+                          )}
+                        </div>
+                      );
+                    })}
+                    {!group.kids.length ? <p className="modal-note">{locale === "ar" ? "لا تصنيفات فرعية." : "No subcategories."}</p> : null}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
       </article>
+
+      <button type="button" className={`fb-cat-fab${tab === "income" ? " is-income" : ""}`} onClick={() => openCreate("main")} aria-label={locale === "ar" ? "تصنيف جديد" : "New category"}>
+        <Plus size={22} />
+      </button>
+
+      {creating ? (
+        <Modal title={creating === "main" ? (locale === "ar" ? "تصنيف رئيسي جديد" : "New main category") : (locale === "ar" ? "تصنيف فرعي جديد" : "New subcategory")} onClose={() => { setCreating(null); setPickingIcon(false); }}>
+          <div className="fb-tabs">
+            <button type="button" className={creating === "main" ? "active" : ""} onClick={() => setCreating("main")}>{locale === "ar" ? "تصنيف رئيسي جديد" : "Main"}</button>
+            <button type="button" className={creating === "sub" ? "active" : ""} onClick={() => setCreating("sub")}>{locale === "ar" ? "تصنيف فرعي جديد" : "Subcategory"}</button>
+          </div>
+          <form
+            className={`modal-form add-txn-modal${tab === "income" ? " is-income" : " is-expense"}`}
+            onSubmit={(event) => { event.preventDefault(); saveCategory(); }}
+          >
+            <label><span>{locale === "ar" ? "الاسم" : "Name"}</span><input required value={name} onChange={(event) => setName(event.target.value)} /></label>
+            {creating === "sub" ? (
+              <label>
+                <span>{locale === "ar" ? "التصنيف الرئيسي" : "Main category"}</span>
+                <select value={parentId} onChange={(event) => setParentId(event.target.value)}>
+                  {parentChoices.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                </select>
+              </label>
+            ) : null}
+            <div className="fb-cat-icon-field">
+              <span>{locale === "ar" ? "صورة" : "Icon"}</span>
+              <button type="button" className="fb-cat-icon-pick" onClick={() => setPickingIcon(true)}>
+                <i className="fb-cat-icon" style={{ background: color }}><SelectedIcon size={18} /></i>
+                <span>{locale === "ar" ? "اختيار أيقونة" : "Choose icon"}</span>
+              </button>
+            </div>
+            <div className="fb-add-actions">
+              <button type="button" className="text-link" onClick={() => { setCreating(null); setPickingIcon(false); }}>{locale === "ar" ? "إلغاء" : "Cancel"}</button>
+              <button type="submit" className="primary-button">{locale === "ar" ? "حفظ" : "Save"}</button>
+            </div>
+          </form>
+        </Modal>
+      ) : null}
+
+      {pickingIcon ? (
+        <Modal title={locale === "ar" ? "الأيقونات" : "Icons"} onClose={() => setPickingIcon(false)}>
+          <div className="fb-icon-grid">
+            {CAT_ICON_PICKS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={iconId === item.id ? "is-active" : ""}
+                  onClick={() => { setIconId(item.id); setColor(item.color); setPickingIcon(false); }}
+                  aria-label={item.id}
+                >
+                  <i className="fb-cat-icon" style={{ background: item.color }}><Icon size={18} /></i>
+                </button>
+              );
+            })}
+          </div>
+          <div className="fb-icon-colors">
+            {["#e53935", "#fb8c00", "#43a047", "#1e88e5", "#8e24aa", "#00897b", "#212121", "#757575"].map((swatch) => (
+              <button key={swatch} type="button" className={color === swatch ? "is-active" : ""} style={{ background: swatch }} onClick={() => setColor(swatch)} aria-label={swatch} />
+            ))}
+          </div>
+        </Modal>
+      ) : null}
     </div>
   );
 }
