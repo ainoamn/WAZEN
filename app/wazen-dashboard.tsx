@@ -2314,7 +2314,7 @@ export function WazenDashboard() {
         ) : null}
 
         <div className="page-content">
-          {(activeView === "transactions" || activeView === "calendar" || activeView === "budgets" || activeView === "goals" || activeView === "charts_categories" || activeView === "charts_time" || activeView === "charts_future" || activeView === "charts_forecasts") ? (
+          {(activeView === "transactions" || activeView === "scheduled" || activeView === "subscriptions" || activeView === "calendar" || activeView === "budgets" || activeView === "goals" || activeView === "debts" || activeView === "groups" || activeView === "ccards" || activeView === "net_worth" || activeView === "charts_categories" || activeView === "charts_time" || activeView === "charts_future" || activeView === "charts_forecasts") ? (
             <AccountScopeBar
               locale={locale}
               spaces={liveSpaces}
@@ -2430,7 +2430,7 @@ export function WazenDashboard() {
           )}
           {activeView === "ccards" && (
             <CreditCardsView
-              data={mainData ?? data}
+              data={scopedDashboard}
               locale={locale}
               onAddExpense={() => { setTxnInitialKind("expense"); setModal("transaction"); }}
               onChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث البطاقة" : "Card updated"); }}
@@ -2468,7 +2468,7 @@ export function WazenDashboard() {
               }}
             />
           )}
-          {activeView === "net_worth" && <FbNetWorthPage data={mainData ?? data} locale={locale} />}
+          {activeView === "net_worth" && <FbNetWorthPage data={scopedDashboard} locale={locale} />}
           {activeView === "charts_categories" && (viewLocked
             ? <UpgradeGate locale={locale} title={locale === "ar" ? "الرسوم تستدعي ترقية" : "Charts need upgrade"} text={locale === "ar" ? "الرسوم البيانية غير مضمّنة في باقتك." : "Charts are not on your plan."} />
             : <FbChartsPage data={scopedDashboard} locale={locale} mode="categories" />)}
@@ -5247,6 +5247,7 @@ function GoalsView({ data, locale, onOpenSpace, onChanged }: {
     writeSavedGoals(next);
   };
 
+  const spaceIds = new Set(data.spaces.map((space) => space.id));
   const spaceGoals = data.spaces
     .filter((space) => Number(space.goal_minor) > 0 && (space.status ?? "active") !== "archived")
     .map((space) => {
@@ -5271,7 +5272,7 @@ function GoalsView({ data, locale, onOpenSpace, onChanged }: {
       };
     });
 
-  const savedCards = goals.map((goal) => {
+  const savedCards = goals.filter((goal) => spaceIds.has(goal.spaceId)).map((goal) => {
     const space = data.spaces.find((item) => item.id === goal.spaceId);
     const saved = goal.mode === "auto" && space ? Math.max(goal.savedMinor, Math.max(0, space.balance_minor)) : goal.savedMinor;
     const target = Math.max(1, goal.targetMinor);
@@ -5759,7 +5760,10 @@ function DebtsView({ data, locale, onOpenMember, onPayMember, onChanged }: {
     })
     .filter((row) => row.remainMinor !== 0 || row.amountMinor > 0);
 
-  const personRows = rows.map((row) => {
+  const scopedSpaceIds = new Set(data.spaces.map((space) => space.id));
+  const personRows = rows
+    .filter((row) => scopedSpaceIds.has(row.spaceId))
+    .map((row) => {
     const remain = Math.max(0, row.amountMinor - row.paidMinor);
     const progress = Math.min(100, Math.round((row.paidMinor / Math.max(row.amountMinor, 1)) * 100));
     return {
@@ -5782,6 +5786,7 @@ function DebtsView({ data, locale, onOpenMember, onPayMember, onChanged }: {
   });
 
   const combined = [...personRows, ...memberRows]
+    .filter((row) => scopedSpaceIds.has(row.spaceId))
     .filter((row) => accountId === "all" || row.spaceId === accountId)
     .filter((row) => {
       if (row.kind === "debt" && !showDebts) return false;

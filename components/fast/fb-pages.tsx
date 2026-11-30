@@ -537,6 +537,7 @@ type LocalPersonDebt = {
   person: string;
   amountMinor: number;
   paidMinor: number;
+  spaceId?: string;
 };
 
 function readLocalPersonDebts(): LocalPersonDebt[] {
@@ -560,32 +561,39 @@ export function FbNetWorthPage({ data, locale }: { data: FbDashboardSlice; local
   const currency = data.spaces[0]?.currency ?? "OMR";
   const you = locale === "ar" ? "أنت" : "You";
   const activeSpaces = data.spaces.filter((space) => (space.status ?? "active") !== "archived");
-  const creditCards = (data.personalAccounts ?? []).filter(isFbCreditCard);
+  const spaceIds = new Set(activeSpaces.map((space) => space.id));
+  const creditCards = (data.personalAccounts ?? []).filter((account) => spaceIds.has(account.space_id) && isFbCreditCard(account));
   const liquidity = activeSpaces.reduce((sum, space) => sum + Math.max(0, space.balance_minor), 0);
-  const holdingRows = (data.spaceHoldings ?? []).filter((row) => (row.status ?? "active") === "active");
+  const holdingRows = (data.spaceHoldings ?? []).filter((row) => spaceIds.has(row.space_id) && (row.status ?? "active") === "active");
   const holdings = holdingRows.reduce((sum, row) => sum + row.amount_minor, 0);
+  const scopedPersonDebts = personDebts.filter((row) => {
+    if (row.spaceId) return spaceIds.has(row.spaceId);
+    return spaceIds.size !== 1;
+  });
 
   const memberLoans = data.members
+    .filter((member) => spaceIds.has(member.space_id))
     .map((member) => {
       const remain = member.paid_minor + member.extra_minor + Number(member.addon_minor ?? 0) - member.due_minor;
       return { id: member.id, name: member.display_name, remain, paid: member.paid_minor, due: member.due_minor };
     })
     .filter((row) => row.remain > 0);
   const memberDebts = data.members
+    .filter((member) => spaceIds.has(member.space_id))
     .map((member) => {
       const remain = member.due_minor - member.paid_minor;
       return { id: member.id, name: member.display_name, remain, paid: member.paid_minor, due: member.due_minor };
     })
     .filter((row) => row.remain > 0);
 
-  const personLoans = personDebts.filter((row) => row.kind === "loan").map((row) => ({
+  const personLoans = scopedPersonDebts.filter((row) => row.kind === "loan").map((row) => ({
     id: row.id,
     name: row.person,
     remain: Math.max(0, row.amountMinor - row.paidMinor),
     paid: row.paidMinor,
     due: row.amountMinor,
   })).filter((row) => row.remain > 0 || row.due > 0);
-  const personOwed = personDebts.filter((row) => row.kind === "debt").map((row) => ({
+  const personOwed = scopedPersonDebts.filter((row) => row.kind === "debt").map((row) => ({
     id: row.id,
     name: row.person,
     remain: Math.max(0, row.amountMinor - row.paidMinor),
@@ -634,7 +642,7 @@ export function FbNetWorthPage({ data, locale }: { data: FbDashboardSlice; local
   const net = assets - liabilities;
 
   const dayNets = new Map<string, number>();
-  for (const txn of data.transactions.filter((row) => isLive(row))) {
+  for (const txn of data.transactions.filter((row) => isLive(row) && spaceIds.has(row.space_id))) {
     const key = txn.occurred_at.slice(0, 10);
     const signed = ["income", "contribution"].includes(txn.kind)
       ? Math.abs(txn.amount_minor)
