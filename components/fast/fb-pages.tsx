@@ -653,6 +653,65 @@ export function FbFinanceAlerts({ data, locale }: { data: FbDashboardSlice; loca
   );
 }
 
+const CHART_CATS: Array<{ id: string; ar: string; en: string; color: string; keys: string[] }> = [
+  { id: "shopping", ar: "تسوّق", en: "Shopping", color: "#e53935", keys: ["تسوق", "تسوّق", "shopping", "clothes", "ملابس"] },
+  { id: "home", ar: "المنزل", en: "Home", color: "#fb8c00", keys: ["منزل", "home", "rent", "إيجار", "كهرباء", "electric"] },
+  { id: "food", ar: "الطعام/المشروبات", en: "Food/Drinks", color: "#fdd835", keys: ["طعام", "مشروب", "food", "dining", "مطعم"] },
+  { id: "transport", ar: "وسائل النقل", en: "Transport", color: "#43a047", keys: ["نقل", "transport", "بنزين", "fuel", "taxi", "سيارة"] },
+  { id: "health", ar: "الصحة/الرياضة", en: "Health", color: "#1e88e5", keys: ["صحة", "رياضة", "health", "sport", "دواء"] },
+  { id: "pets", ar: "حيوانات أليفة", en: "Pets", color: "#8d6e63", keys: ["حيوان", "pet", "كلب", "قطة"] },
+  { id: "travel", ar: "الرحلات", en: "Travel", color: "#039be5", keys: ["رحلة", "سفر", "travel", "flight"] },
+  { id: "fun", ar: "ترفيه", en: "Entertainment", color: "#8e24aa", keys: ["ترفيه", "fun", "هدية", "gift"] },
+  { id: "salary", ar: "الرواتب", en: "Salary", color: "#2e7d32", keys: ["راتب", "salary", "income", "دخل"] },
+  { id: "other", ar: "أخرى", en: "Other", color: "#757575", keys: [] },
+];
+
+function chartCategoryLabel(name: string, locale: Locale) {
+  const text = name.toLowerCase();
+  const hit = CHART_CATS.find((item) => item.keys.some((key) => text.includes(key.toLowerCase())));
+  if (!hit || hit.id === "other") return { id: "other", label: locale === "ar" ? "أخرى (مصاريف)" : "Other (expenses)", color: "#757575" };
+  return { id: hit.id, label: locale === "ar" ? hit.ar : hit.en, color: hit.color };
+}
+
+function toDateInput(d: Date) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function parseDateInput(value: string, endOfDay = false) {
+  const [y, m, d] = value.split("-").map(Number);
+  if (!y || !m || !d) return new Date();
+  return endOfDay ? new Date(y, m - 1, d, 23, 59, 59) : new Date(y, m - 1, d, 0, 0, 0);
+}
+
+function daysBetween(start: Date, end: Date) {
+  const out: Date[] = [];
+  const cursor = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  const last = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+  while (cursor <= last) {
+    out.push(new Date(cursor));
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return out;
+}
+
+function signedTxnMinor(txn: Transaction) {
+  if (["income", "contribution"].includes(txn.kind)) return Math.abs(txn.amount_minor);
+  if (txn.kind === "expense" || txn.kind === "reimbursement") return -Math.abs(txn.amount_minor);
+  return txn.amount_minor;
+}
+
+function AreaPath({ points, width, height, fill }: { points: Array<{ x: number; y: number }>; width: number; height: number; fill: boolean }) {
+  if (points.length < 2) return null;
+  const line = points.map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`).join(" ");
+  const area = `${line} L${points[points.length - 1].x},${height} L${points[0].x},${height} Z`;
+  return (
+    <>
+      {fill ? <path d={area} fill="url(#fbFlowFill)" opacity="0.35" /> : null}
+      <path d={line} fill="none" stroke="#2196f3" strokeWidth="2" />
+    </>
+  );
+}
+
 export function FbChartsPage({
   data,
   locale,
@@ -662,64 +721,199 @@ export function FbChartsPage({
   locale: Locale;
   mode: "categories" | "time" | "future" | "forecasts";
 }) {
+  const monthRange = presetRange("month");
   const [kind, setKind] = useState<"expense" | "income" | "both">("expense");
   const [chartType, setChartType] = useState<"pie" | "bar">("pie");
-  const [preset, setPreset] = useState<"7" | "month" | "30" | "prev">("month");
-  const [periods, setPeriods] = useState(6);
+  const [from, setFrom] = useState(toDateInput(monthRange.start));
+  const [to, setTo] = useState(toDateInput(monthRange.end));
+  const [spaceId, setSpaceId] = useState("all");
+  const [includeDebts, setIncludeDebts] = useState(true);
+  const [includeCreditAtCreate, setIncludeCreditAtCreate] = useState(true);
   const [timeMode, setTimeMode] = useState<"flow" | "balance">("flow");
-  const currency = data.spaces[0]?.currency ?? "OMR";
-  const range = presetRange(preset);
-  const ranged = data.transactions.filter((row) => isLive(row) && inRange(row.occurred_at, range.start, range.end));
-  const matched = ranged.filter((row) => kind === "both" || (kind === "income" ? ["income", "contribution"].includes(row.kind) : row.kind === "expense"));
-  const buckets = new Map<string, number>();
+  const [periodUnit, setPeriodUnit] = useState<"months" | "days">("months");
+  const [periods, setPeriods] = useState(mode === "forecasts" ? 12 : 6);
+  const [includeFuture, setIncludeFuture] = useState(true);
+  const [includeScheduled, setIncludeScheduled] = useState(true);
+  const [includeDebtFuture, setIncludeDebtFuture] = useState(true);
+  const [includeCardPay, setIncludeCardPay] = useState(true);
+  const [shown, setShown] = useState(true);
+  const spaces = data.spaces.filter((space) => (space.status ?? "active") !== "archived");
+  const currency = spaces[0]?.currency ?? "OMR";
+  const creditSpaceIds = new Set((data.personalAccounts ?? []).filter((row) => /credit|بطاقة|card/i.test(`${row.kind} ${row.name}`)).map((row) => row.space_id));
+  const start = parseDateInput(from);
+  const end = parseDateInput(to, true);
+
+  const scopedTxns = data.transactions.filter((row) => {
+    if (!isLive(row)) return false;
+    if (spaceId !== "all" && row.space_id !== spaceId) return false;
+    if (!includeCreditAtCreate && creditSpaceIds.has(row.space_id)) return false;
+    return true;
+  });
+
+  const ranged = scopedTxns.filter((row) => inRange(row.occurred_at, start, end));
+  const matched = ranged.filter((row) => {
+    if (kind === "both") return true;
+    if (kind === "income") return ["income", "contribution"].includes(row.kind);
+    return row.kind === "expense" || (includeDebts && /دين|سلف|debt|loan/i.test(txnName(row, locale)));
+  });
+
+  const buckets = new Map<string, { label: string; value: number; color: string }>();
   for (const txn of matched) {
-    const raw = txnName(txn, locale) || (locale === "ar" ? "أخرى" : "Other");
-    const label = raw.split(/[,،]/)[0]?.trim() || raw;
-    buckets.set(label, (buckets.get(label) ?? 0) + Math.abs(txn.amount_minor));
+    const cat = chartCategoryLabel(txnName(txn, locale), locale);
+    const prev = buckets.get(cat.id);
+    buckets.set(cat.id, { label: cat.label, color: cat.color, value: (prev?.value ?? 0) + Math.abs(txn.amount_minor) });
   }
-  const slices = [...buckets.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([label, value], index) => ({
-    label,
-    value,
-    color: CHART_COLORS[index % CHART_COLORS.length],
-  }));
+  const slices = [...buckets.values()].sort((a, b) => b.value - a.value);
   const sliceTotal = slices.reduce((sum, row) => sum + row.value, 0) || 1;
   let cursor = 0;
   const donut = slices.map((row) => {
-    const start = cursor;
+    const begin = cursor;
     cursor += (row.value / sliceTotal) * 100;
-    return `${row.color} ${start}% ${cursor}%`;
+    return `${row.color} ${begin}% ${cursor}%`;
   }).join(", ");
-  const months = Array.from({ length: 12 }, (_, index) => {
+
+  const dayRows = daysBetween(start, end).map((day) => {
+    const key = toDateInput(day);
+    const rows = ranged.filter((txn) => txn.occurred_at.slice(0, 10) === key);
+    const income = rows.filter((row) => ["income", "contribution"].includes(row.kind)).reduce((sum, row) => sum + Math.abs(row.amount_minor), 0);
+    const expense = rows.filter((row) => row.kind === "expense").reduce((sum, row) => sum + Math.abs(row.amount_minor), 0);
+    const net = income - expense;
+    return { key, label: `${String(day.getMonth() + 1).padStart(2, "0")}/${String(day.getDate()).padStart(2, "0")}`, income, expense, net };
+  });
+  const dayMax = Math.max(1, ...dayRows.flatMap((row) => timeMode === "balance" ? [Math.abs(row.net)] : [row.income, row.expense, Math.abs(row.net)]));
+  let running = 0;
+  const flowPoints = dayRows.map((row, index) => {
+    running += row.net;
+    return { ...row, balance: running, x: dayRows.length <= 1 ? 0 : (index / (dayRows.length - 1)) * 100 };
+  });
+  const flowMin = Math.min(0, ...flowPoints.map((row) => row.balance));
+  const flowMax = Math.max(1, ...flowPoints.map((row) => row.balance));
+  const flowSpan = Math.max(1, flowMax - flowMin);
+  const flowSvg = flowPoints.map((row, index) => ({
+    x: dayRows.length <= 1 ? 0 : (index / Math.max(1, flowPoints.length - 1)) * 320,
+    y: 120 - ((row.balance - flowMin) / flowSpan) * 110,
+  }));
+
+  const openingBalance = spaces
+    .filter((space) => spaceId === "all" || space.id === spaceId)
+    .reduce((sum, space) => sum + space.balance_minor, 0)
+    - scopedTxns.filter((row) => new Date(row.occurred_at) > end).reduce((sum, row) => sum + signedTxnMinor(row), 0);
+
+  const futureBuckets = Array.from({ length: periods }, (_, index) => {
+    const date = new Date();
+    if (periodUnit === "months") {
+      date.setDate(1);
+      date.setMonth(date.getMonth() + index);
+    } else {
+      date.setDate(date.getDate() + index);
+    }
+    const key = periodUnit === "months"
+      ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`
+      : toDateInput(date);
+    const occ = (data.personalOccurrences ?? []).filter((row) => {
+      if (row.status === "skipped") return false;
+      if (spaceId !== "all" && row.space_id !== spaceId) return false;
+      return String(row.due_at).startsWith(key);
+    });
+    const scheduled = includeScheduled
+      ? occ.filter((row) => row.rule_kind !== "income").reduce((sum, row) => sum + Math.abs(row.expected_minor), 0)
+      : 0;
+    const income = includeFuture
+      ? occ.filter((row) => row.rule_kind === "income").reduce((sum, row) => sum + Math.abs(row.expected_minor), 0)
+      : 0;
+    const debts = includeDebtFuture
+      ? occ.filter((row) => /دين|سلف|debt|loan/i.test(`${row.rule_name ?? ""} ${row.rule_category ?? ""}`)).reduce((sum, row) => sum + Math.abs(row.expected_minor), 0)
+      : 0;
+    const cards = includeCardPay
+      ? occ.filter((row) => /بطاقة|credit|card/i.test(`${row.rule_name ?? ""} ${row.rule_category ?? ""}`)).reduce((sum, row) => sum + Math.abs(row.expected_minor), 0)
+      : 0;
+    const registered = includeFuture
+      ? scopedTxns.filter((row) => row.occurred_at.startsWith(key) && new Date(row.occurred_at) > new Date()).reduce((sum, row) => sum + Math.abs(signedTxnMinor(row)), 0)
+      : 0;
+    return {
+      key,
+      label: periodUnit === "months"
+        ? `${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, "0")}`
+        : `${String(date.getMonth() + 1).padStart(2, "0")}/${String(date.getDate()).padStart(2, "0")}`,
+      registered,
+      scheduled: Math.max(0, scheduled - debts - cards),
+      debts,
+      cards,
+      income,
+      net: income - (scheduled + debts + cards + registered),
+    };
+  });
+  const futureStackMax = Math.max(1, ...futureBuckets.map((row) => row.registered + row.scheduled + row.debts + row.cards + row.income));
+  let futureRunning = openingBalance;
+  const futureBalances = futureBuckets.map((row) => {
+    futureRunning += row.net;
+    return { ...row, balance: futureRunning };
+  });
+  const futureBalMin = Math.min(...futureBalances.map((row) => row.balance), openingBalance);
+  const futureBalMax = Math.max(...futureBalances.map((row) => row.balance), openingBalance, futureBalMin + 1);
+  const futureBalSpan = Math.max(1, futureBalMax - futureBalMin);
+  const futureBalSvg = [{ key: "now", balance: openingBalance }, ...futureBalances].map((row, index, arr) => ({
+    x: arr.length <= 1 ? 0 : (index / (arr.length - 1)) * 320,
+    y: 120 - ((row.balance - futureBalMin) / futureBalSpan) * 110,
+  }));
+
+  const upcoming = (data.personalOccurrences ?? [])
+    .filter((row) => {
+      if (row.status === "skipped" || row.status === "paid") return false;
+      if (spaceId !== "all" && row.space_id !== spaceId) return false;
+      const due = new Date(row.due_at);
+      return due >= new Date();
+    })
+    .sort((a, b) => new Date(a.due_at).getTime() - new Date(b.due_at).getTime())
+    .slice(0, 24);
+
+  const histMonths = Array.from({ length: 6 }, (_, index) => {
     const date = new Date();
     date.setDate(1);
-    date.setMonth(date.getMonth() - (11 - index));
+    date.setMonth(date.getMonth() - (5 - index));
     const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-    const rows = data.transactions.filter((txn) => isLive(txn) && txn.occurred_at.startsWith(key));
-    const income = rows.filter((row) => ["income", "contribution"].includes(row.kind)).reduce((sum, row) => sum + row.amount_minor, 0);
-    const expense = rows.filter((row) => row.kind === "expense").reduce((sum, row) => sum + row.amount_minor, 0);
-    return { key, label: date.toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB", { month: "short" }), income, expense, net: income - expense };
+    const rows = scopedTxns.filter((txn) => txn.occurred_at.startsWith(key));
+    const net = rows.reduce((sum, row) => sum + signedTxnMinor(row), 0);
+    return { key, label: `${String(date.getMonth() + 1).padStart(2, "0")}/${String(date.getFullYear()).slice(2)}`, net };
   });
-  const monthMax = Math.max(1, ...months.flatMap((row) => timeMode === "balance" ? [Math.abs(row.net)] : [row.income, row.expense]));
-  const history = months.map((row) => row.net);
-  const fit = regress(history);
-  const forecast = Array.from({ length: periods }, (_, index) => {
-    const at = history.length + index;
-    return { index, value: Math.round(fit.intercept + fit.slope * at) };
+  let histBalance = openingBalance - scopedTxns
+    .filter((row) => row.occurred_at >= histMonths[0]?.key)
+    .reduce((sum, row) => sum + signedTxnMinor(row), 0);
+  const histSeries = histMonths.map((row) => {
+    histBalance += row.net;
+    return { ...row, balance: histBalance, forecast: false };
   });
-  const futureMonths = Array.from({ length: periods }, (_, index) => {
+  const fit = regress(histSeries.map((row) => row.balance));
+  const forecastSeries = Array.from({ length: periods }, (_, index) => {
     const date = new Date();
     date.setDate(1);
-    date.setMonth(date.getMonth() + index);
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-    const scheduled = (data.personalOccurrences ?? [])
-      .filter((row) => row.status !== "skipped" && String(row.due_at).startsWith(key))
-      .reduce((sum, row) => sum + (row.rule_kind === "income" ? row.expected_minor : -Math.abs(row.expected_minor)), 0);
-    return { key, label: date.toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB", { month: "short" }), value: scheduled };
+    date.setMonth(date.getMonth() + index + 1);
+    const at = histSeries.length + index;
+    return {
+      key: `f-${index}`,
+      label: `${String(date.getMonth() + 1).padStart(2, "0")}/${String(date.getFullYear()).slice(2)}`,
+      balance: Math.round(fit.intercept + fit.slope * at),
+      forecast: true,
+      net: 0,
+    };
   });
-  const futureMax = Math.max(1, ...futureMonths.map((row) => Math.abs(row.value)));
-  const forecastMax = Math.max(1, ...forecast.map((row) => Math.abs(row.value)));
-  const incomeSum = matched.filter((row) => ["income", "contribution"].includes(row.kind)).reduce((sum, row) => sum + row.amount_minor, 0);
-  const expenseSum = matched.filter((row) => row.kind === "expense").reduce((sum, row) => sum + row.amount_minor, 0);
+  const forecastAll = [...histSeries, ...forecastSeries];
+  const forecastMin = Math.min(...forecastAll.map((row) => row.balance));
+  const forecastMax = Math.max(...forecastAll.map((row) => row.balance), forecastMin + 1);
+  const forecastSpan = Math.max(1, forecastMax - forecastMin);
+  const forecastSvg = forecastAll.map((row, index) => ({
+    x: forecastAll.length <= 1 ? 0 : (index / (forecastAll.length - 1)) * 320,
+    y: 140 - ((row.balance - forecastMin) / forecastSpan) * 120,
+    forecast: row.forecast,
+  }));
+  const splitAt = histSeries.length ? ((histSeries.length - 1) / Math.max(1, forecastAll.length - 1)) * 320 : 0;
+
+  const applyPreset = (id: "30" | "month" | "7" | "prev") => {
+    const range = presetRange(id);
+    setFrom(toDateInput(range.start));
+    setTo(toDateInput(range.end));
+  };
+
   const title = mode === "categories"
     ? (locale === "ar" ? "رسم بياني: الفئات" : "Charts: categories")
     : mode === "time"
@@ -727,105 +921,277 @@ export function FbChartsPage({
       : mode === "future"
         ? (locale === "ar" ? "رسم بياني: المستقبل" : "Charts: future")
         : (locale === "ar" ? "رسم بياني: التنبؤات" : "Charts: forecasts");
+
   return (
-    <div className="dashboard-stack fb-page">
-      <FbFinanceAlerts data={data} locale={locale} />
-      <FbCard title={title}>
-        {mode === "categories" || mode === "time" ? (
-          <div className="fb-tabs">
-            {(["7", "month", "30", "prev"] as const).map((id) => (
-              <button key={id} type="button" className={preset === id ? "active" : ""} onClick={() => setPreset(id)}>
-                {id === "7" ? (locale === "ar" ? "7 أيام" : "7 days") : id === "month" ? (locale === "ar" ? "هذا الشهر" : "This month") : id === "30" ? (locale === "ar" ? "30 يوماً" : "30 days") : (locale === "ar" ? "الشهر الماضي" : "Last month")}
-              </button>
-            ))}
-          </div>
-        ) : (
-          <div className="fb-tabs">
-            {[3, 6, 12, 24].map((count) => (
-              <button key={count} type="button" className={periods === count ? "active" : ""} onClick={() => setPeriods(count)}>{count}</button>
-            ))}
-          </div>
-        )}
+    <div className="dashboard-stack fb-page fb-charts-page">
+      <article className="fb-card fb-report-form">
+        <h3 className="fb-report-title">{title}</h3>
         {mode === "categories" ? (
           <>
-            <div className="fb-tabs">
-              {(["expense", "income", "both"] as const).map((id) => (
-                <button key={id} type="button" className={kind === id ? "active" : ""} onClick={() => setKind(id)}>
-                  {id === "expense" ? (locale === "ar" ? "مصاريف" : "Expenses") : id === "income" ? (locale === "ar" ? "إيرادات" : "Income") : (locale === "ar" ? "معاً" : "Both")}
-                </button>
-              ))}
+            <div className="fb-report-field">
+              <span>{locale === "ar" ? "عرض كل الفئات لـ" : "Show all categories for"}</span>
+              <div className="fb-filter-group">
+                {(["expense", "income", "both"] as const).map((id) => (
+                  <label key={id}><input type="radio" checked={kind === id} onChange={() => setKind(id)} />{id === "expense" ? (locale === "ar" ? "مصاريف" : "Expenses") : id === "income" ? (locale === "ar" ? "إيرادات" : "Income") : (locale === "ar" ? "معاً" : "Both")}</label>
+                ))}
+              </div>
             </div>
-            <div className="fb-tabs">
-              <button type="button" className={chartType === "pie" ? "active" : ""} onClick={() => setChartType("pie")}>{locale === "ar" ? "مخطط دائري" : "Pie"}</button>
-              <button type="button" className={chartType === "bar" ? "active" : ""} onClick={() => setChartType("bar")}>{locale === "ar" ? "مخطط عمودي" : "Bars"}</button>
+            <div className="fb-report-field fb-report-dates">
+              <label><span>{locale === "ar" ? "من" : "From"}</span><input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
+              <label><span>{locale === "ar" ? "إلى" : "To"}</span><input type="date" value={to} onChange={(event) => setTo(event.target.value)} /></label>
+              <button type="button" className="secondary-button compact" onClick={() => applyPreset("30")}>{locale === "ar" ? "آخر 30 يوماً" : "Last 30 days"}</button>
             </div>
-            {chartType === "pie" && slices.length ? <div className="fb-chart-donut" style={{ background: `conic-gradient(${donut})` }} /> : null}
-            <div className="fb-bar-list">
-              {slices.map((row) => (
-                <div key={row.label} className="fb-bar-row">
-                  <span><i className="fb-swatch" style={{ background: row.color }} />{row.label}</span>
-                  {chartType === "bar" ? <div className="fb-bar-track"><i style={{ width: `${Math.round((row.value / sliceTotal) * 100)}%`, background: row.color }} /></div> : <span>{Math.round((row.value / sliceTotal) * 100)}%</span>}
-                  <b>{money(row.value, currency, locale)}</b>
-                </div>
-              ))}
-              {!slices.length ? <p className="modal-note">{locale === "ar" ? "لا بيانات في هذه الفترة." : "No data in this range."}</p> : null}
+            <label className="fb-report-field">
+              <span>{locale === "ar" ? "الحساب" : "Account"}</span>
+              <select value={spaceId} onChange={(event) => setSpaceId(event.target.value)}>
+                <option value="all">{locale === "ar" ? "جميع الحسابات" : "All accounts"}</option>
+                {spaces.map((space) => <option key={space.id} value={space.id}>{spaceName(space, locale)}</option>)}
+              </select>
+            </label>
+            <label className="fb-check-row"><input type="checkbox" checked={includeDebts} onChange={(event) => setIncludeDebts(event.target.checked)} />{locale === "ar" ? "ديون / تسليف" : "Debts / loans"}</label>
+            <div className="fb-report-field">
+              <span>{locale === "ar" ? "نوع الرسم" : "Chart type"}</span>
+              <div className="fb-filter-group">
+                <label><input type="radio" checked={chartType === "pie"} onChange={() => setChartType("pie")} />{locale === "ar" ? "مخطط دائري" : "Pie chart"}</label>
+                <label><input type="radio" checked={chartType === "bar"} onChange={() => setChartType("bar")} />{locale === "ar" ? "مخطط عمودي" : "Bar chart"}</label>
+              </div>
             </div>
           </>
         ) : null}
         {mode === "time" ? (
           <>
-            <div className="fb-tabs">
-              <button type="button" className={timeMode === "flow" ? "active" : ""} onClick={() => setTimeMode("flow")}>{locale === "ar" ? "إيرادات / مصاريف" : "Income / expenses"}</button>
-              <button type="button" className={timeMode === "balance" ? "active" : ""} onClick={() => setTimeMode("balance")}>{locale === "ar" ? "صافي" : "Net"}</button>
+            <div className="fb-report-field">
+              <span>{locale === "ar" ? "النوع" : "Type"}</span>
+              <div className="fb-filter-group">
+                <label><input type="radio" checked={timeMode === "flow"} onChange={() => setTimeMode("flow")} />{locale === "ar" ? "إيرادات / مصاريف" : "Income / expenses"}</label>
+                <label><input type="radio" checked={timeMode === "balance"} onChange={() => setTimeMode("balance")} />{locale === "ar" ? "رصيد" : "Balance"}</label>
+              </div>
             </div>
-            <div className="fb-col-chart">
-              {months.map((row) => (
-                <div key={row.key} className="fb-col">
-                  <div className="fb-col-pair">
-                    {timeMode === "flow" ? (
-                      <>
-                        <i className="is-in" style={{ height: `${Math.round((row.income / monthMax) * 120)}px` }} title={money(row.income, currency, locale)} />
-                        <i className="is-out" style={{ height: `${Math.round((row.expense / monthMax) * 120)}px` }} title={money(row.expense, currency, locale)} />
-                      </>
-                    ) : <i className={row.net < 0 ? "is-out" : "is-in"} style={{ height: `${Math.round((Math.abs(row.net) / monthMax) * 120)}px` }} title={money(row.net, currency, locale)} />}
-                  </div>
-                  <small>{row.label}</small>
-                </div>
-              ))}
+            <div className="fb-report-field fb-report-dates">
+              <label><span>{locale === "ar" ? "من" : "From"}</span><input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
+              <label><span>{locale === "ar" ? "إلى" : "To"}</span><input type="date" value={to} onChange={(event) => setTo(event.target.value)} /></label>
+              <button type="button" className="secondary-button compact" onClick={() => applyPreset("30")}>{locale === "ar" ? "آخر 30 يوماً" : "Last 30 days"}</button>
             </div>
+            <label className="fb-report-field">
+              <span>{locale === "ar" ? "الحساب" : "Account"}</span>
+              <select value={spaceId} onChange={(event) => setSpaceId(event.target.value)}>
+                <option value="all">{locale === "ar" ? "جميع الحسابات" : "All accounts"}</option>
+                {spaces.map((space) => <option key={space.id} value={space.id}>{spaceName(space, locale)}</option>)}
+              </select>
+            </label>
+            <label className="fb-check-row">
+              <input type="checkbox" checked={includeCreditAtCreate} onChange={(event) => setIncludeCreditAtCreate(event.target.checked)} />
+              {locale === "ar" ? "المعاملات المتعلقة ببطاقة الائتمان معروضة في وقت إنشائها وليس في يوم دفع البطاقة" : "Show credit-card transactions at creation time, not on payment day"}
+            </label>
           </>
         ) : null}
-        {mode === "future" ? (
-          <div className="fb-col-chart">
-            {futureMonths.map((row) => (
-              <div key={row.key} className="fb-col">
-                <div className="fb-col-pair">
-                  <i className={row.value < 0 ? "is-out" : "is-in"} style={{ height: `${Math.round((Math.abs(row.value) / futureMax) * 120)}px` }} title={money(row.value, currency, locale)} />
-                </div>
-                <small>{row.label}</small>
+        {mode === "future" || mode === "forecasts" ? (
+          <>
+            {mode === "forecasts" ? <p className="modal-note">{locale === "ar" ? "النوع: إجمالي الرصيد" : "Type: total balance"}</p> : null}
+            <div className="fb-report-field">
+              <span>{locale === "ar" ? "المدة" : "Period"}</span>
+              <div className="fb-filter-group">
+                <label><input type="radio" checked={periodUnit === "months"} onChange={() => setPeriodUnit("months")} />{locale === "ar" ? "أشهر" : "Months"}</label>
+                <label><input type="radio" checked={periodUnit === "days"} onChange={() => setPeriodUnit("days")} />{locale === "ar" ? "أيام" : "Days"}</label>
               </div>
-            ))}
-          </div>
-        ) : null}
-        {mode === "forecasts" ? (
-          <div className="fb-col-chart">
-            {forecast.map((row) => (
-              <div key={row.index} className="fb-col">
-                <div className="fb-col-pair">
-                  <i className={row.value < 0 ? "is-out" : "is-in"} style={{ height: `${Math.round((Math.abs(row.value) / forecastMax) * 120)}px` }} title={money(row.value, currency, locale)} />
-                </div>
-                <small>+{row.index + 1}</small>
+            </div>
+            <label className="fb-report-field">
+              <span>{locale === "ar" ? "عدد الفترات" : "Number of periods"}</span>
+              <select value={periods} onChange={(event) => setPeriods(Number(event.target.value))}>
+                {[3, 6, 12, 18, 24].map((count) => <option key={count} value={count}>{count}</option>)}
+              </select>
+            </label>
+            <label className="fb-report-field">
+              <span>{locale === "ar" ? "الحساب" : "Account"}</span>
+              <select value={spaceId} onChange={(event) => setSpaceId(event.target.value)}>
+                <option value="all">{locale === "ar" ? "جميع الحسابات" : "All accounts"}</option>
+                {spaces.map((space) => <option key={space.id} value={space.id}>{spaceName(space, locale)}</option>)}
+              </select>
+            </label>
+            {mode === "future" ? (
+              <div className="fb-filter-group">
+                <label><input type="checkbox" checked={includeFuture} onChange={(event) => setIncludeFuture(event.target.checked)} />{locale === "ar" ? "المعاملات المستقبلية" : "Future transactions"}</label>
+                <label><input type="checkbox" checked={includeScheduled} onChange={(event) => setIncludeScheduled(event.target.checked)} />{locale === "ar" ? "المعاملات المجدولة" : "Scheduled transactions"}</label>
+                <label><input type="checkbox" checked={includeDebtFuture} onChange={(event) => setIncludeDebtFuture(event.target.checked)} />{locale === "ar" ? "ديون / سلف" : "Debts / loans"}</label>
+                <label><input type="checkbox" checked={includeCardPay} onChange={(event) => setIncludeCardPay(event.target.checked)} />{locale === "ar" ? "مدفوعات بطاقة الائتمان" : "Credit card payments"}</label>
               </div>
-            ))}
-          </div>
+            ) : null}
+          </>
         ) : null}
-        <div className="fb-stats">
-          <div><span>{locale === "ar" ? "العدد" : "Count"}</span><b>{mode === "categories" ? matched.length : months.length}</b></div>
-          <div><span>{locale === "ar" ? "الإيرادات" : "Income"}</span><b className="amount-positive">{money(incomeSum, currency, locale)}</b></div>
-          <div><span>{locale === "ar" ? "المصاريف" : "Expenses"}</span><b className="amount-negative">{money(expenseSum, currency, locale)}</b></div>
-          <div><span>{locale === "ar" ? "الصافي" : "Net"}</span><b className={incomeSum - expenseSum < 0 ? "amount-negative" : "amount-positive"}>{money(incomeSum - expenseSum, currency, locale)}</b></div>
+        <div className="fb-add-actions">
+          <button type="button" className="primary-button" onClick={() => setShown(true)}>{locale === "ar" ? "عرض التقرير" : "Show report"}</button>
         </div>
-      </FbCard>
+      </article>
+
+      {shown && mode === "categories" ? (
+        <article className="fb-card fb-chart-result">
+          {chartType === "pie" && slices.length ? (
+            <div className="fb-chart-donut-wrap">
+              <div className="fb-chart-donut" style={{ background: `conic-gradient(${donut})` }} />
+              <ul className="fb-chart-legend">
+                {slices.map((row) => (
+                  <li key={row.label}><i className="fb-swatch" style={{ background: row.color }} />{row.label}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          <div className="fb-cat-result-list">
+            {slices.map((row) => {
+              const pct = Math.round((row.value / sliceTotal) * 10000) / 100;
+              return (
+                <div key={row.label} className="fb-cat-result-row">
+                  <span><i className="fb-swatch" style={{ background: row.color }} />{row.label}</span>
+                  {chartType === "bar" ? <div className="fb-bar-track"><i style={{ width: `${Math.round((row.value / sliceTotal) * 100)}%`, background: row.color }} /></div> : <em>{pct}%</em>}
+                  <b className="amount-negative">-{money(row.value, currency, locale)}</b>
+                </div>
+              );
+            })}
+            {slices.length ? (
+              <div className="fb-cat-result-row is-total">
+                <span>{locale === "ar" ? "المجموع" : "Total"}</span>
+                <span />
+                <b className="amount-negative">-{money(slices.reduce((sum, row) => sum + row.value, 0), currency, locale)}</b>
+              </div>
+            ) : <p className="modal-note">{locale === "ar" ? "لا بيانات في هذه الفترة." : "No data in this range."}</p>}
+          </div>
+        </article>
+      ) : null}
+
+      {shown && mode === "time" ? (
+        <>
+          <article className="fb-card fb-chart-result">
+            <h3>{locale === "ar" ? "معاملات" : "Transactions"}</h3>
+            <div className="fb-day-chart">
+              {dayRows.map((row) => {
+                const value = timeMode === "balance" ? row.net : row.net;
+                const height = Math.max(2, Math.round((Math.abs(value) / dayMax) * 140));
+                return (
+                  <div key={row.key} className="fb-day-col">
+                    <b className={value < 0 ? "amount-negative" : "amount-positive"}>{value ? money(value, currency, locale) : ""}</b>
+                    <i className={value < 0 ? "is-out" : "is-in"} style={{ height }} />
+                    <small>{row.label}</small>
+                  </div>
+                );
+              })}
+            </div>
+          </article>
+          <article className="fb-card fb-chart-result">
+            <h3>{locale === "ar" ? "التدفق النقدي على مدار الوقت" : "Cash flow over time"}</h3>
+            <svg className="fb-area-svg" viewBox="0 0 320 130" preserveAspectRatio="none" aria-hidden>
+              <defs>
+                <linearGradient id="fbFlowFill" x1="0" x2="0" y1="0" y2="1">
+                  <stop offset="0%" stopColor="#2196f3" stopOpacity="0.45" />
+                  <stop offset="100%" stopColor="#2196f3" stopOpacity="0.05" />
+                </linearGradient>
+              </defs>
+              <AreaPath points={flowSvg} width={320} height={120} fill />
+            </svg>
+            <div className="fb-area-labels">
+              <span>{flowPoints[0]?.label}</span>
+              <span>{flowPoints[flowPoints.length - 1]?.label}</span>
+            </div>
+          </article>
+        </>
+      ) : null}
+
+      {shown && mode === "future" ? (
+        <>
+          <article className="fb-card fb-chart-result">
+            <h3>{title}</h3>
+            <div className="fb-day-chart fb-future-chart">
+              {futureBuckets.map((row) => {
+                const total = row.registered + row.scheduled + row.debts + row.cards || 1;
+                return (
+                  <div key={row.key} className="fb-day-col">
+                    <div className="fb-stack-bar" style={{ height: `${Math.max(8, Math.round((total / futureStackMax) * 140))}px` }}>
+                      {row.cards ? <i style={{ flex: row.cards, background: "#e53935" }} title={money(row.cards, currency, locale)} /> : null}
+                      {row.debts ? <i style={{ flex: row.debts, background: "#fb8c00" }} title={money(row.debts, currency, locale)} /> : null}
+                      {row.scheduled ? <i style={{ flex: row.scheduled, background: "#9e9e9e" }} title={money(row.scheduled, currency, locale)} /> : null}
+                      {row.registered ? <i style={{ flex: row.registered, background: "#fdd835" }} title={money(row.registered, currency, locale)} /> : null}
+                    </div>
+                    <small>{row.label}</small>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="fb-chart-legend-row">
+              <span><i className="fb-swatch" style={{ background: "#fdd835" }} />{locale === "ar" ? "المعاملات المسجّلة" : "Registered"}</span>
+              <span><i className="fb-swatch" style={{ background: "#9e9e9e" }} />{locale === "ar" ? "المجدولة" : "Scheduled"}</span>
+              <span><i className="fb-swatch" style={{ background: "#fb8c00" }} />{locale === "ar" ? "ديون / سلف" : "Debts"}</span>
+              <span><i className="fb-swatch" style={{ background: "#e53935" }} />{locale === "ar" ? "بطاقة ائتمان" : "Credit card"}</span>
+            </div>
+          </article>
+          <article className="fb-card fb-chart-result">
+            <h3>{locale === "ar" ? "إجمالي الرصيد على مدار الوقت" : "Total balance over time"}</h3>
+            <svg className="fb-area-svg" viewBox="0 0 320 130" preserveAspectRatio="none" aria-hidden>
+              <defs>
+                <linearGradient id="fbFutureFill" x1="0" x2="0" y1="0" y2="1">
+                  <stop offset="0%" stopColor="#2196f3" stopOpacity="0.35" />
+                  <stop offset="100%" stopColor="#2196f3" stopOpacity="0.04" />
+                </linearGradient>
+              </defs>
+              <path d={`${futureBalSvg.map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`).join(" ")} L${futureBalSvg[futureBalSvg.length - 1]?.x ?? 0},120 L0,120 Z`} fill="url(#fbFutureFill)" />
+              <path d={futureBalSvg.map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`).join(" ")} fill="none" stroke="#2196f3" strokeWidth="2" strokeDasharray="4 3" />
+            </svg>
+          </article>
+          <article className="fb-card fb-chart-result">
+            <h3>{locale === "ar" ? "المعاملات القادمة" : "Upcoming"}</h3>
+            <div className="fb-upcoming-list">
+              {upcoming.map((row) => {
+                const positive = row.rule_kind === "income";
+                const space = spaces.find((item) => item.id === row.space_id);
+                return (
+                  <div key={row.id} className={`fb-upcoming-row${positive ? " is-in" : " is-out"}`}>
+                    <div>
+                      <strong>{row.rule_name || row.period_key}</strong>
+                      <small>{space ? spaceName(space, locale) : "—"} · {String(row.due_at).slice(0, 10).replace(/-/g, "/")}</small>
+                    </div>
+                    <b className={positive ? "amount-positive" : "amount-negative"}>{positive ? "" : "-"}{money(Math.abs(row.expected_minor), currency, locale)}</b>
+                  </div>
+                );
+              })}
+              {!upcoming.length ? <p className="modal-note">{locale === "ar" ? "لا معاملات قادمة." : "No upcoming items."}</p> : null}
+            </div>
+          </article>
+        </>
+      ) : null}
+
+      {shown && mode === "forecasts" ? (
+        <article className="fb-card fb-chart-result">
+          <h3>{locale === "ar" ? "إجمالي الرصيد" : "Total balance"}</h3>
+          <svg className="fb-area-svg is-tall" viewBox="0 0 320 150" preserveAspectRatio="none" aria-hidden>
+            <defs>
+              <linearGradient id="fbForecastFill" x1="0" x2="0" y1="0" y2="1">
+                <stop offset="0%" stopColor="#2196f3" stopOpacity="0.3" />
+                <stop offset="100%" stopColor="#2196f3" stopOpacity="0.04" />
+              </linearGradient>
+            </defs>
+            <line x1={splitAt} x2={splitAt} y1="0" y2="150" stroke="#bdbdbd" strokeDasharray="4 4" />
+            <path
+              d={`${forecastSvg.map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`).join(" ")} L${forecastSvg[forecastSvg.length - 1]?.x ?? 0},145 L0,145 Z`}
+              fill="url(#fbForecastFill)"
+            />
+            <path
+              d={forecastSvg.filter((point) => !point.forecast).map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`).join(" ")}
+              fill="none"
+              stroke="#2196f3"
+              strokeWidth="2.5"
+            />
+            <path
+              d={forecastSvg.filter((point) => point.forecast || point.x >= splitAt - 0.01).map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`).join(" ")}
+              fill="none"
+              stroke="#2196f3"
+              strokeWidth="2.5"
+              strokeDasharray="5 4"
+            />
+          </svg>
+          <div className="fb-area-labels">
+            <span>{forecastAll[0]?.label}</span>
+            <span>{forecastAll[forecastAll.length - 1]?.label}</span>
+          </div>
+          <p className="modal-note">{locale === "ar" ? "الخط المتقطع تنبؤ بعد آخر رصيد مسجّل." : "Dashed line is the forecast after the latest recorded balance."}</p>
+        </article>
+      ) : null}
     </div>
   );
 }

@@ -3333,9 +3333,48 @@ html[data-theme="dark"] .fb-debt-actions button { background: rgba(255,255,255,.
 .fb-cal-cell.is-selected { outline: 2px solid var(--fast-blue); background: #e8eaf6; }
 .fb-cal-cell b { font-size: 12px; }
 .fb-cal-cell small { font-size: 10px; direction: ltr; unicode-bidi: plaintext; }
+.fb-charts-page { display: grid; gap: 12px; }
+.fb-report-form { display: grid; gap: 12px; padding: 16px; }
+.fb-report-title { margin: 0; font-size: 16px; }
+.fb-report-field { display: grid; gap: 6px; font-size: 14px; }
+.fb-report-field > span { color: #616161; font-size: 13px; }
+.fb-report-field select, .fb-report-field input[type="date"] { height: 42px; border: 0; border-bottom: 1px solid #e0e0e0; background: transparent; font: inherit; width: 100%; }
+.fb-report-dates { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end; }
+.fb-chart-result { padding: 14px 16px; display: grid; gap: 12px; }
+.fb-chart-result h3 { margin: 0; font-size: 15px; }
 .fb-chart-donut { position: relative; width: min(200px, 70vw); height: min(200px, 70vw); margin: 12px auto; border-radius: 50%; }
 .fb-chart-donut::after { content: ""; position: absolute; inset: 28%; background: #fff; border-radius: 50%; }
+.fb-chart-donut-wrap { display: grid; grid-template-columns: minmax(160px, 220px) 1fr; gap: 16px; align-items: center; }
+.fb-chart-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 13px; }
+.fb-chart-legend-row { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: #616161; }
+.fb-cat-result-list { display: grid; gap: 0; }
+.fb-cat-result-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(48px, 0.6fr) auto; gap: 8px; align-items: center; padding: 10px 0; border-bottom: 1px solid #f0f0f0; font-size: 14px; }
+.fb-cat-result-row em { color: #9e9e9e; font-style: normal; font-size: 12px; }
+.fb-cat-result-row b { direction: ltr; unicode-bidi: plaintext; }
+.fb-cat-result-row.is-total { border-bottom: 0; font-weight: 700; padding-top: 14px; }
+.fb-day-chart { display: flex; align-items: flex-end; gap: 4px; min-height: 180px; overflow-x: auto; padding: 8px 2px 0; }
+.fb-day-col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; min-width: 28px; flex: 0 0 auto; }
+.fb-day-col b { font-size: 9px; font-weight: 600; direction: ltr; unicode-bidi: plaintext; min-height: 12px; }
+.fb-day-col i { display: block; width: 12px; border-radius: 3px 3px 0 0; min-height: 2px; }
+.fb-day-col i.is-in { background: #43a047; }
+.fb-day-col i.is-out { background: #e53935; }
+.fb-day-col small { color: #9e9e9e; font-size: 9px; writing-mode: horizontal-tb; }
+.fb-stack-bar { width: 18px; display: flex; flex-direction: column-reverse; border-radius: 3px 3px 0 0; overflow: hidden; min-height: 8px; }
+.fb-stack-bar i { display: block; width: 100%; min-height: 2px; }
+.fb-area-svg { width: 100%; height: 140px; display: block; background: linear-gradient(180deg, #fafafa, #fff); border-radius: 8px; }
+.fb-area-svg.is-tall { height: 180px; }
+.fb-area-labels { display: flex; justify-content: space-between; color: #9e9e9e; font-size: 11px; }
+.fb-upcoming-list { display: grid; gap: 0; }
+.fb-upcoming-row { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 10px 8px 10px 0; border-bottom: 1px solid #f3f3f3; border-inline-start: 4px solid #e53935; }
+.fb-upcoming-row.is-in { border-inline-start-color: #43a047; }
+.fb-upcoming-row strong { display: block; font-size: 14px; font-weight: 500; }
+.fb-upcoming-row small { display: block; color: #9e9e9e; font-size: 12px; margin-top: 2px; }
+.fb-upcoming-row b { direction: ltr; unicode-bidi: plaintext; white-space: nowrap; }
 .fb-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-inline-end: 6px; }
+@media (max-width: 720px) {
+  .fb-report-dates { grid-template-columns: 1fr; }
+  .fb-chart-donut-wrap { grid-template-columns: 1fr; }
+}
 .fb-col-chart { display: flex; align-items: flex-end; gap: 8px; min-height: 160px; overflow-x: auto; padding: 12px 4px 0; }
 .fb-col { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 36px; }
 .fb-col-pair { display: flex; align-items: flex-end; gap: 3px; height: 120px; }
