@@ -3257,6 +3257,20 @@ html[data-theme="dark"] .fast-metric-row div { background: rgba(255,255,255,.04)
   mask: radial-gradient(farthest-side, transparent calc(100% - 10px), #000 calc(100% - 9px));
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 10px), #000 calc(100% - 9px));
 }
+.fb-debt-fabs { display: flex; gap: 6px; }
+.fb-debt-fab {
+  width: 36px; height: 36px; border-radius: 50%; border: 0; color: #fff; font-size: 22px; line-height: 1; cursor: pointer;
+}
+.fb-debt-fab.is-loan { background: #43a047; }
+.fb-debt-fab.is-debt { background: #e53935; }
+.fb-debt-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: start;
+  padding: 12px 10px; border-bottom: 1px solid #f3f3f3; position: relative;
+}
+.fb-debt-copy { display: grid; gap: 6px; min-width: 0; }
+.fb-debt-copy strong { font-size: 14px; font-weight: 600; }
+.fb-debt-tools { display: flex; gap: 2px; }
+.fb-debt-tools button { border: 0; background: transparent; color: #9e9e9e; cursor: pointer; padding: 4px; }
 .fb-debt-list { display: flex; flex-direction: column; gap: 10px; }
 .fb-debt-card {
   background: #fff;

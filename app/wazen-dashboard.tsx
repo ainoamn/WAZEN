@@ -21,7 +21,6 @@ import { projectCashflow } from "../lib/wallet-forecast";
 import {
   FbCalendarPage,
   FbChartsPage,
-  FbDebtsPage,
   FbFinanceAlerts,
   FbGoalsPage,
   FbImportExportPage,
@@ -2389,7 +2388,20 @@ export function WazenDashboard() {
           {(activeView === "groups" || activeView === "debts") && (viewLocked
             ? <UpgradeGate locale={locale} title={locale === "ar" ? "الديون تستدعي ترقية الباقة" : "Debts need a plan upgrade"} text={locale === "ar" ? "إدارة الديون والسلف للجمعيات غير مضمّنة في باقتك الحالية." : "Debts and credits for circles are not included in your current plan."} />
             : <div className="dashboard-stack fb-page">
-                <FbDebtsPage data={scopedDashboard} locale={locale} />
+                <DebtsView
+                  data={scopedDashboard}
+                  locale={locale}
+                  onOpenMember={(memberId) => { setActiveMemberId(memberId); setMemberLedgerFocus("all"); setEditMemberOnOpen(false); setModal("memberProfile"); }}
+                  onPayMember={(memberId) => {
+                    if (!planHasFeature(planFeatures, "smart_accountant")) {
+                      showUpgradeNotice("smart_accountant", locale === "ar" ? "المحاسب الذكي" : "Smart accountant");
+                      return;
+                    }
+                    setActiveMemberId(memberId);
+                    setModal("smartPay");
+                  }}
+                  onChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث الدين" : "Debt updated"); }}
+                />
                 <details className="fb-card">
                   <summary>{locale === "ar" ? "سجل الأعضاء والمستحقات" : "Member ledger"}</summary>
                   <MembersView data={scopedDashboard} locale={locale} onInvite={() => setModal("invite")} onOpenPerson={(memberId, focus, editContact) => { setActiveMemberId(memberId); setMemberLedgerFocus(focus ?? "all"); setEditMemberOnOpen(Boolean(editContact)); setModal("memberProfile"); }} onSmartPay={(memberId) => { if (!planHasFeature(planFeatures, "smart_accountant")) { showUpgradeNotice("smart_accountant", locale === "ar" ? "المحاسب الذكي" : "Smart accountant"); return; } setActiveMemberId(memberId); setModal("smartPay"); }} onMerged={(message) => { flash(message); void load(true); }} />
@@ -5176,6 +5188,407 @@ function writeCcardMeta(next: Record<string, CcardMeta>) {
 
 function isCreditCardAccount(account: { kind: string; name: string }) {
   return account.kind === "credit" || /card|credit|بطاقة/i.test(`${account.kind} ${account.name}`);
+}
+
+type PersonDebt = {
+  id: string;
+  kind: "debt" | "loan";
+  person: string;
+  amountMinor: number;
+  paidMinor: number;
+  spaceId: string;
+  occurredOn: string;
+  dueOn: string;
+  notes: string;
+};
+
+const PERSON_DEBTS_KEY = "wazen-person-debts";
+
+function readPersonDebts(): PersonDebt[] {
+  try {
+    const raw = window.localStorage.getItem(PERSON_DEBTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as PersonDebt[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePersonDebts(rows: PersonDebt[]) {
+  try { window.localStorage.setItem(PERSON_DEBTS_KEY, JSON.stringify(rows)); } catch { /* ignore */ }
+}
+
+function DebtsView({ data, locale, onOpenMember, onPayMember, onChanged }: {
+  data: DashboardData;
+  locale: Locale;
+  onOpenMember: (memberId: string) => void;
+  onPayMember: (memberId: string) => void;
+  onChanged: WritePatch;
+}) {
+  const [rows, setRows] = useState<PersonDebt[]>(() => (typeof window === "undefined" ? [] : readPersonDebts()));
+  const [filterOpen, setFilterOpen] = useState(true);
+  const [sortBy, setSortBy] = useState("default");
+  const [accountId, setAccountId] = useState("all");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+  const [notesQ, setNotesQ] = useState("");
+  const [showDebts, setShowDebts] = useState(true);
+  const [showLoans, setShowLoans] = useState(true);
+  const [creating, setCreating] = useState<"debt" | "loan" | null>(null);
+  const [editing, setEditing] = useState<PersonDebt | null>(null);
+  const [paying, setPaying] = useState<PersonDebt | null>(null);
+  const currency = data.spaces[0]?.currency ?? "OMR";
+  const scale = currencyScale(currency);
+  const you = locale === "ar" ? "أنت" : "You";
+
+  const persist = (next: PersonDebt[]) => {
+    setRows(next);
+    writePersonDebts(next);
+  };
+
+  const memberRows = data.members
+    .map((member) => {
+      const remain = member.due_minor - member.paid_minor;
+      const base = Math.max(member.due_minor, member.paid_minor, 1);
+      const progress = Math.min(100, Math.round((member.paid_minor / base) * 100));
+      const kind: "debt" | "loan" = remain >= 0 ? "debt" : "loan";
+      return {
+        id: `member:${member.id}`,
+        source: "member" as const,
+        kind,
+        title: remain >= 0
+          ? (locale === "ar" ? `دين: ${member.display_name} ➜ الحساب` : `Debt: ${member.display_name} → account`)
+          : (locale === "ar" ? `سلف: الحساب ➜ ${member.display_name}` : `Loan: account → ${member.display_name}`),
+        amountMinor: Math.abs(member.due_minor),
+        paidMinor: Math.abs(member.paid_minor),
+        remainMinor: Math.abs(remain),
+        progress,
+        spaceId: member.space_id,
+        occurredOn: "",
+        notes: "",
+        memberId: member.id,
+      };
+    })
+    .filter((row) => row.remainMinor !== 0 || row.amountMinor > 0);
+
+  const personRows = rows.map((row) => {
+    const remain = Math.max(0, row.amountMinor - row.paidMinor);
+    const progress = Math.min(100, Math.round((row.paidMinor / Math.max(row.amountMinor, 1)) * 100));
+    return {
+      id: row.id,
+      source: "person" as const,
+      kind: row.kind,
+      title: row.kind === "debt"
+        ? (locale === "ar" ? `دين: ${you} ➜ ${row.person}` : `Debt: ${you} → ${row.person}`)
+        : (locale === "ar" ? `سلف: ${row.person} ➜ ${you}` : `Loan: ${row.person} → ${you}`),
+      amountMinor: row.amountMinor,
+      paidMinor: row.paidMinor,
+      remainMinor: remain,
+      progress,
+      spaceId: row.spaceId,
+      occurredOn: row.occurredOn,
+      notes: row.notes,
+      memberId: "",
+      raw: row,
+    };
+  });
+
+  const combined = [...personRows, ...memberRows]
+    .filter((row) => accountId === "all" || row.spaceId === accountId)
+    .filter((row) => {
+      if (row.kind === "debt" && !showDebts) return false;
+      if (row.kind === "loan" && !showLoans) return false;
+      return true;
+    })
+    .filter((row) => {
+      if (fromDate && row.occurredOn && row.occurredOn < fromDate) return false;
+      if (toDate && row.occurredOn && row.occurredOn > toDate) return false;
+      return true;
+    })
+    .filter((row) => !notesQ.trim() || `${row.title} ${row.notes}`.toLowerCase().includes(notesQ.trim().toLowerCase()))
+    .sort((a, b) => {
+      if (sortBy === "remain") return b.remainMinor - a.remainMinor;
+      if (sortBy === "amount") return b.amountMinor - a.amountMinor;
+      if (sortBy === "name") return a.title.localeCompare(b.title, locale === "ar" ? "ar" : "en");
+      return 0;
+    });
+
+  const totalRemain = combined.reduce((sum, row) => sum + (row.kind === "debt" ? -row.remainMinor : row.remainMinor), 0);
+
+  const clearFilters = () => {
+    setSortBy("default");
+    setAccountId("all");
+    setFromDate("");
+    setToDate("");
+    setNotesQ("");
+    setShowDebts(true);
+    setShowLoans(true);
+  };
+
+  return (
+    <div className="fb-txns-page">
+      <article className="fb-card fb-ledger-card fb-txns-list">
+        <div className="fb-ledger-head">
+          <div className="fb-debt-fabs">
+            <button type="button" className="fb-debt-fab is-loan" onClick={() => setCreating("loan")} aria-label={locale === "ar" ? "سلف جديد" : "New loan"}>+</button>
+            <button type="button" className="fb-debt-fab is-debt" onClick={() => setCreating("debt")} aria-label={locale === "ar" ? "دين جديد" : "New debt"}>−</button>
+          </div>
+          <strong className="fb-scheduled-title">{locale === "ar" ? "ديون" : "Debts"}</strong>
+          <button type="button" className="fb-filter-toggle" onClick={() => setFilterOpen((value) => !value)}><Search size={18} /></button>
+        </div>
+        <div className="fb-ledger-list">
+          {combined.map((row) => {
+            const positive = row.kind === "loan";
+            return (
+              <div key={row.id} className={`fb-debt-row is-${row.kind}`}>
+                <i className="fb-cat-icon" style={{ background: positive ? "#43a047" : "#e53935" }}>
+                  {positive ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />}
+                </i>
+                <div className="fb-debt-copy">
+                  <strong>{row.title}</strong>
+                  <div className="fb-debt-progress"><span style={{ width: `${row.progress}%`, background: positive ? "#43a047" : "#e53935" }} /></div>
+                  <div className="fb-budget-amounts">
+                    <span>{formatMoney(row.amountMinor, currency, locale)}</span>
+                    <b>{formatMoney(row.paidMinor, currency, locale)}</b>
+                    <b className={positive ? "amount-positive" : "amount-negative"}>{formatMoney(row.remainMinor, currency, locale)}</b>
+                  </div>
+                  <small>{row.progress}% · {locale === "ar" ? "المتبقي" : "Remaining"}: {formatMoney(row.remainMinor, currency, locale)}</small>
+                </div>
+                <div className="fb-debt-tools">
+                  {row.source === "person" ? (
+                    <>
+                      <button type="button" onClick={() => setPaying(row.raw!)} aria-label={locale === "ar" ? "دفع" : "Pay"}><Plus size={15} /></button>
+                      <button type="button" onClick={() => setEditing(row.raw!)} aria-label={locale === "ar" ? "تعديل" : "Edit"}><Pencil size={15} /></button>
+                      <button type="button" onClick={() => persist(rows.filter((item) => item.id !== row.id))} aria-label={locale === "ar" ? "حذف" : "Delete"}><Trash2 size={15} /></button>
+                    </>
+                  ) : (
+                    <>
+                      <button type="button" onClick={() => onPayMember(row.memberId)} aria-label={locale === "ar" ? "سداد" : "Pay"}><Plus size={15} /></button>
+                      <button type="button" onClick={() => onOpenMember(row.memberId)} aria-label={locale === "ar" ? "عرض" : "View"}><Eye size={15} /></button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {!combined.length ? <p className="modal-note" style={{ padding: 16 }}>{locale === "ar" ? "لا ديون أو سلف ظاهرة." : "No debts or loans yet."}</p> : null}
+        </div>
+        <div className="fb-ledger-total">
+          <b className={totalRemain < 0 ? "amount-negative" : "amount-positive"}>
+            {locale === "ar" ? "المبلغ المتبقي (المجموع):" : "Remaining (total):"} {formatMoney(totalRemain, currency, locale)}
+          </b>
+        </div>
+      </article>
+      {filterOpen ? (
+        <aside className="fb-card fb-txns-filter">
+          <h3>{locale === "ar" ? "تصفية" : "Filter"}</h3>
+          <label className="fb-filter-field">
+            <span>{locale === "ar" ? "ترتيب بواسطة" : "Sort by"}</span>
+            <select value={sortBy} onChange={(event) => setSortBy(event.target.value)}>
+              <option value="default">{locale === "ar" ? "الافتراضي" : "Default"}</option>
+              <option value="remain">{locale === "ar" ? "المتبقي" : "Remaining"}</option>
+              <option value="amount">{locale === "ar" ? "المبلغ" : "Amount"}</option>
+              <option value="name">{locale === "ar" ? "الاسم" : "Name"}</option>
+            </select>
+          </label>
+          <label className="fb-filter-field">
+            <span>{locale === "ar" ? "الحساب" : "Account"}</span>
+            <select value={accountId} onChange={(event) => setAccountId(event.target.value)}>
+              <option value="all">{locale === "ar" ? "جميع الحسابات" : "All accounts"}</option>
+              {data.spaces.filter((space) => (space.status ?? "active") !== "archived").map((space) => (
+                <option key={space.id} value={space.id}>{nameOf(space, locale)}</option>
+              ))}
+            </select>
+          </label>
+          <div className="fb-filter-dates">
+            <label className="fb-filter-field"><span>{locale === "ar" ? "من" : "From"}</span><input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} /></label>
+            <label className="fb-filter-field"><span>{locale === "ar" ? "إلى" : "To"}</span><input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} /></label>
+          </div>
+          <label className="fb-filter-field"><span>{locale === "ar" ? "ملاحظات" : "Notes"}</span><input value={notesQ} onChange={(event) => setNotesQ(event.target.value)} /></label>
+          <div className="fb-filter-group">
+            <label><input type="checkbox" checked={showDebts} onChange={(event) => setShowDebts(event.target.checked)} />{locale === "ar" ? "ديون" : "Debts"}</label>
+            <label><input type="checkbox" checked={showLoans} onChange={(event) => setShowLoans(event.target.checked)} />{locale === "ar" ? "سلف" : "Loans"}</label>
+          </div>
+          <button type="button" className="text-link fb-filter-cancel" onClick={clearFilters}>{locale === "ar" ? "إلغاء" : "Clear"}</button>
+        </aside>
+      ) : null}
+      {(creating || editing) ? (
+        <PersonDebtModal
+          data={data}
+          locale={locale}
+          kind={creating ?? editing!.kind}
+          existing={editing}
+          onClose={() => { setCreating(null); setEditing(null); }}
+          onSaved={(row) => {
+            persist(editing ? rows.map((item) => item.id === row.id ? row : item) : [row, ...rows]);
+            setCreating(null);
+            setEditing(null);
+          }}
+        />
+      ) : null}
+      {paying ? (
+        <PersonDebtPayModal
+          data={data}
+          locale={locale}
+          debt={paying}
+          onClose={() => setPaying(null)}
+          onSaved={async (paidMajor) => {
+            const paidMinor = Math.round(paidMajor * scale);
+            const nextPaid = Math.min(paying.amountMinor, paying.paidMinor + paidMinor);
+            persist(rows.map((item) => item.id === paying.id ? { ...item, paidMinor: nextPaid } : item));
+            const space = data.spaces.find((item) => item.id === paying.spaceId);
+            if (space && paidMajor > 0) {
+              try {
+                await apiFetch("/api/dashboard", {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({
+                    action: "addTransaction",
+                    idempotencyKey: crypto.randomUUID(),
+                    spaceId: paying.spaceId,
+                    kind: paying.kind === "debt" ? "expense" : "income",
+                    allocation: "general",
+                    description: locale === "ar"
+                      ? (paying.kind === "debt" ? `سداد دين لـ ${paying.person}` : `تحصيل سلف من ${paying.person}`)
+                      : (paying.kind === "debt" ? `Debt payment to ${paying.person}` : `Loan collection from ${paying.person}`),
+                    amount: paidMajor.toFixed(3),
+                    occurredAt: dateInputToOccurredAt(todayDateInput()),
+                  }),
+                }).then(async (response) => {
+                  const result = await response.json() as Partial<DashboardData>;
+                  if (response.ok) onChanged(result, { sync: "force" });
+                });
+              } catch { /* ignore posting failure; local debt still updated */ }
+            }
+            setPaying(null);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function PersonDebtModal({ data, locale, kind, existing, onClose, onSaved }: {
+  data: DashboardData;
+  locale: Locale;
+  kind: "debt" | "loan";
+  existing: PersonDebt | null;
+  onClose: () => void;
+  onSaved: (row: PersonDebt) => void;
+}) {
+  const spaces = data.spaces.filter((space) => (space.status ?? "active") !== "archived");
+  const currency = spaces[0]?.currency ?? "OMR";
+  const [amount, setAmount] = useState(existing ? String(currencyMajor(existing.amountMinor, currency)) : "");
+  const [paid, setPaid] = useState(existing ? String(currencyMajor(existing.paidMinor, currency)) : "0");
+  const [person, setPerson] = useState(existing?.person ?? "");
+  const [spaceId, setSpaceId] = useState(existing?.spaceId ?? spaces[0]?.id ?? "");
+  const [occurredOn, setOccurredOn] = useState(existing?.occurredOn ?? todayDateInput());
+  const [dueOn, setDueOn] = useState(existing?.dueOn ?? todayDateInput());
+  const [notes, setNotes] = useState(existing?.notes ?? "");
+  const scale = currencyScale(currency);
+
+  return (
+    <Modal title={existing
+      ? (kind === "debt" ? (locale === "ar" ? "تعديل الدين" : "Edit debt") : (locale === "ar" ? "تعديل السلف" : "Edit loan"))
+      : (kind === "debt" ? (locale === "ar" ? "دين جديد" : "New debt") : (locale === "ar" ? "سلف جديد" : "New loan"))}
+      onClose={onClose}
+    >
+      <form
+        className={`modal-form add-txn-modal ${kind === "loan" ? "is-income" : "is-expense"}`}
+        onSubmit={(event) => {
+          event.preventDefault();
+          const amountMinor = Math.round(Number(amount) * scale);
+          const paidMinor = Math.min(amountMinor, Math.max(0, Math.round(Number(paid) * scale)));
+          if (!(amountMinor > 0) || !person.trim() || !spaceId) return;
+          onSaved({
+            id: existing?.id ?? crypto.randomUUID(),
+            kind,
+            person: person.trim(),
+            amountMinor,
+            paidMinor,
+            spaceId,
+            occurredOn,
+            dueOn,
+            notes: notes.trim(),
+          });
+        }}
+      >
+        <div className="fb-when">
+          <label><span>{locale === "ar" ? "القيمة" : "Amount"}</span><input inputMode="decimal" required value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
+          {existing ? <label><span>{locale === "ar" ? "المبلغ المدفوع بالفعل" : "Already paid"}</span><input inputMode="decimal" value={paid} onChange={(event) => setPaid(event.target.value)} /></label> : null}
+        </div>
+        <label>
+          <span>{locale === "ar" ? "الحساب" : "Account"}</span>
+          <select value={spaceId} onChange={(event) => setSpaceId(event.target.value)} required>
+            {spaces.map((space) => <option key={space.id} value={space.id}>{nameOf(space, locale)}</option>)}
+          </select>
+        </label>
+        <div className="fb-when">
+          <label><span>{locale === "ar" ? "التاريخ" : "Date"}</span><input type="date" value={occurredOn} onChange={(event) => setOccurredOn(event.target.value)} /></label>
+          <label><span>{locale === "ar" ? "تاريخ الاستحقاق" : "Due date"}</span><input type="date" value={dueOn} onChange={(event) => setDueOn(event.target.value)} /></label>
+        </div>
+        <label>
+          <span>{kind === "debt" ? (locale === "ar" ? "إلى" : "To") : (locale === "ar" ? "من" : "From")}</span>
+          <input required value={person} onChange={(event) => setPerson(event.target.value)} placeholder={locale === "ar" ? "الاسم" : "Name"} />
+        </label>
+        <label>
+          <span>{locale === "ar" ? "ملاحظات (اختياري)" : "Notes (optional)"}</span>
+          <textarea rows={3} value={notes} onChange={(event) => setNotes(event.target.value)} />
+        </label>
+        <div className="fb-add-actions">
+          <button type="button" className="text-link" onClick={onClose}>{locale === "ar" ? "إلغاء" : "Cancel"}</button>
+          <button type="submit" className="primary-button">{locale === "ar" ? "حفظ" : "Save"}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function PersonDebtPayModal({ data, locale, debt, onClose, onSaved }: {
+  data: DashboardData;
+  locale: Locale;
+  debt: PersonDebt;
+  onClose: () => void;
+  onSaved: (paidMajor: number) => void | Promise<void>;
+}) {
+  const remain = Math.max(0, debt.amountMinor - debt.paidMinor);
+  const currency = data.spaces.find((space) => space.id === debt.spaceId)?.currency ?? "OMR";
+  const [amount, setAmount] = useState(currencyMajor(remain, currency).toFixed(3));
+  const [occurredOn, setOccurredOn] = useState(todayDateInput());
+  const [occurredTime, setOccurredTime] = useState(() => new Date().toTimeString().slice(0, 5));
+  const [notes, setNotes] = useState("");
+  void occurredOn;
+  void occurredTime;
+  void notes;
+
+  return (
+    <Modal title={debt.kind === "loan" ? (locale === "ar" ? "الدفع (سلف)" : "Payment (loan)") : (locale === "ar" ? "الدفع (دين)" : "Payment (debt)")} onClose={onClose}>
+      <form
+        className={`modal-form add-txn-modal ${debt.kind === "loan" ? "is-income" : "is-expense"}`}
+        onSubmit={(event) => {
+          event.preventDefault();
+          const value = Number(amount);
+          if (!(value > 0)) return;
+          void onSaved(value);
+        }}
+      >
+        <p className="modal-note">{debt.kind === "loan"
+          ? (locale === "ar" ? `سلف من ${debt.person}` : `Loan from ${debt.person}`)
+          : (locale === "ar" ? `دين لـ ${debt.person}` : `Debt to ${debt.person}`)}</p>
+        <label><span>{locale === "ar" ? "القيمة" : "Amount"}</span><input inputMode="decimal" required value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
+        <div className="fb-when">
+          <label><span>{locale === "ar" ? "التاريخ" : "Date"}</span><input type="date" value={occurredOn} onChange={(event) => setOccurredOn(event.target.value)} /></label>
+          <label><span>{locale === "ar" ? "الوقت" : "Time"}</span><input type="time" value={occurredTime} onChange={(event) => setOccurredTime(event.target.value)} /></label>
+        </div>
+        <label><span>{locale === "ar" ? "ملاحظات" : "Notes"}</span><textarea rows={3} value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
+        <div className="fb-add-actions">
+          <button type="button" className="text-link" onClick={onClose}>{locale === "ar" ? "إلغاء" : "Cancel"}</button>
+          <button type="submit" className="primary-button">{locale === "ar" ? "حفظ" : "Save"}</button>
+        </div>
+      </form>
+    </Modal>
+  );
 }
 
 function isWeeklyBudget(rule: NonNullable<DashboardData["personalRules"]>[number]) {
