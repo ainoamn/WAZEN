@@ -3785,7 +3785,6 @@ html[data-theme="dark"] .app-shell.fast-shell .panel.transaction-table-panel { b
 .fb-cat-toolbar .primary-button { flex: 0 0 auto; }
 .fb-cat-toolbar .primary-button.is-expense-cat { background: #e53935; border-color: #e53935; }
 .fb-cat-tree { display: grid; }
-.fb-cat-sub { position: relative; }
 .fb-cat-branch { border-bottom: 1px solid #f0f0f0; }
 .fb-cat-main { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; padding: 4px 8px; }
 .fb-cat-main-btn { display: flex; align-items: center; gap: 10px; min-width: 0; border: 0; background: transparent; font: inherit; text-align: start; cursor: pointer; padding: 8px 4px; color: inherit; }
