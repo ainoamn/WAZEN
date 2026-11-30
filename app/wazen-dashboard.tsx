@@ -8026,10 +8026,10 @@ function CategoriesView({ locale }: { locale: Locale }) {
                     <strong>{group.label}</strong>
                   </button>
                   <div className="fb-cat-tools">
-                    <button type="button" className="item-mini" aria-label={locale === "ar" ? "المزيد" : "More"} onClick={() => setMenuId((current) => current === group.id ? null : group.id)}><MoreVertical size={16} /></button>
+                    <button type="button" className="item-mini" aria-label={locale === "ar" ? "المزيد" : "More"} onClick={() => setMenuId((current) => current === `main:${group.id}` ? null : `main:${group.id}`)}><MoreVertical size={16} /></button>
                     <button type="button" className="item-mini" aria-label={locale === "ar" ? "طي/فتح" : "Expand"} onClick={() => setOpen(expanded ? "" : group.id)}><ChevronDown size={16} className={expanded ? "is-open" : ""} /></button>
                   </div>
-                  {menuId === group.id ? (
+                  {menuId === `main:${group.id}` ? (
                     <div className="fb-ledger-menu">
                       <button type="button" onClick={() => openEdit({ id: group.id, label: group.label, color: group.color, level: "main", icon: group.Icon })}>{locale === "ar" ? "تعديل" : "Edit"}</button>
                       <button type="button" onClick={() => openCreate("sub", group.id)}>{locale === "ar" ? "تصنيف فرعي" : "Add subcategory"}</button>
@@ -8042,19 +8042,20 @@ function CategoriesView({ locale }: { locale: Locale }) {
                   <div className="fb-cat-subs">
                     {group.kids.map((kid) => {
                       const KidIcon = kid.Icon;
+                      const kidMenuId = `sub:${kid.id}`;
                       return (
-                        <div key={kid.id} className="fb-cat-sub">
+                        <div key={`${group.id}:${kid.id}`} className="fb-cat-sub">
                           <i className="fb-cat-icon" style={{ background: kid.color }}><KidIcon size={14} /></i>
                           <strong>{kid.label}</strong>
                           <button
                             type="button"
                             className="item-mini"
                             aria-label={locale === "ar" ? "المزيد" : "More"}
-                            onClick={() => setMenuId((current) => current === kid.id ? null : kid.id)}
+                            onClick={() => setMenuId((current) => current === kidMenuId ? null : kidMenuId)}
                           >
                             <MoreVertical size={14} />
                           </button>
-                          {menuId === kid.id ? (
+                          {menuId === kidMenuId ? (
                             <div className="fb-ledger-menu">
                               <button type="button" onClick={() => openEdit({ id: kid.id, label: kid.label, color: kid.color, level: "sub", parentId: kid.parentId, icon: kid.Icon })}>{locale === "ar" ? "تعديل" : "Edit"}</button>
                               {!builtinCatIds.has(kid.id) ? (
