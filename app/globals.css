@@ -2884,7 +2884,7 @@ html[dir="rtl"] .statement-share-movements tr.is-paid td:first-child,
   box-shadow: 0 2px 4px rgba(0,0,0,.18);
   backdrop-filter: none;
 }
-.app-shell.fast-shell .topbar .eyebrow { color: rgba(255,255,255,.78); font-size: 12px; }
+.app-shell.fast-shell .topbar .eyebrow { display: none; }
 .app-shell.fast-shell .topbar h1 {
   color: #fff;
   font-size: 18px;
@@ -3224,7 +3224,21 @@ html[data-theme="dark"] .fast-metric-row div { background: rgba(255,255,255,.04)
 .amount-positive { color: #2e7d32; }
 .fb-up { color: #2e7d32; font-weight: 800; }
 .fb-down { color: #c62828; font-weight: 800; }
-.fb-month-grid { display: grid; grid-template-columns: 1fr 72px; gap: 12px; align-items: center; }
+.fb-month-grid { display: grid; grid-template-columns: minmax(0, 1fr) 88px; gap: 12px; align-items: center; }
+.fb-month-donut { position: relative; width: 84px; height: 84px; border-radius: 50%; justify-self: center; }
+.fb-month-donut::after { content: ""; position: absolute; inset: 16px; background: #fff; border-radius: 50%; }
+.fb-month-donut span { position: absolute; inset: 0; display: grid; place-items: center; z-index: 1; font-size: 12px; font-weight: 700; color: #616161; }
+.fb-account-strip { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; }
+.fb-account-strip button { flex: 0 0 auto; min-width: 148px; border: 0; background: #fafafa; border-radius: 12px; padding: 12px; text-align: start; font: inherit; cursor: pointer; display: grid; gap: 6px; }
+.fb-account-strip b { direction: ltr; unicode-bidi: plaintext; font-size: 16px; }
+.fb-cat-menu { position: absolute; z-index: 30; top: calc(100% + 4px); inset-inline: 0; max-height: 240px; overflow: auto; background: #fff; border-radius: 12px; box-shadow: 0 10px 28px rgba(0,0,0,.18); padding: 4px; }
+.fb-cat-menu button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 42px; border: 0; background: transparent; font: inherit; text-align: start; cursor: pointer; border-radius: 8px; }
+.fb-cat-menu button:hover, .fb-cat-menu button[aria-selected="true"] { background: #f5f5f5; }
+.fb-cat-menu i { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; color: #fff; flex: 0 0 28px; }
+.fb-category-pick { border-bottom: 1px solid #e0e0e0; }
+@media (max-width: 720px) {
+  .fb-cat-menu { position: fixed; inset-inline: 12px; top: auto; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); max-height: 46vh; }
+}
 .fb-donut {
   width: 64px; height: 64px; border-radius: 50%;
   background: conic-gradient(#e53935 var(--p, 40%), #43a047 0);

@@ -2849,6 +2849,58 @@ function AccountScopeBar({ locale, spaces, scope, onChange }: { locale: Locale; 
   );
 }
 
+function MonthDonut({ income, spend }: { income: number; spend: number }) {
+  const total = Math.abs(income) + Math.abs(spend);
+  const pct = total > 0 ? Math.round((Math.abs(spend) / total) * 100) : 0;
+  return (
+    <div className="fb-month-donut" style={{ background: `conic-gradient(#e53935 0 ${pct}%, #43a047 ${pct}% 100%)` }} aria-hidden>
+      <span>{pct}%</span>
+    </div>
+  );
+}
+
+function FbLedgerRows({ rows, data, locale, onChanged }: { rows: Transaction[]; data: DashboardData; locale: Locale; onChanged?: WritePatch }) {
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<Transaction | null>(null);
+  return (
+    <>
+      <div className="fb-ledger-list">
+        {rows.map((transaction) => {
+          const space = data.spaces.find((item) => item.id === transaction.space_id);
+          const positive = ["income", "contribution"].includes(transaction.kind);
+          const amount = positive ? transaction.amount_minor : -Math.abs(transaction.amount_minor);
+          const category = fbCategoryForName(transactionName(transaction, locale));
+          const Icon = category?.icon ?? ReceiptText;
+          return (
+            <div key={transaction.id} className={`fb-txn is-${transaction.kind}${isLiveTransaction(transaction) ? "" : " is-inactive"}`}>
+              <span className="fb-txn-band" />
+              <i className="fb-cat-icon" style={{ background: category?.color ?? "#9e9e9e" }}><Icon size={16} /></i>
+              <div className="fb-txn-main">
+                <div className="fb-txn-line">
+                  <strong>{transactionName(transaction, locale)}</strong>
+                  <b className={positive ? "amount-positive" : "amount-negative"}>{formatMoney(amount, space?.currency ?? "OMR", locale)}</b>
+                </div>
+                <div className="fb-txn-line">
+                  <small>{space ? nameOf(space, locale) : "—"}</small>
+                  <small>{new Date(transaction.occurred_at).toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB")}</small>
+                </div>
+              </div>
+              <button type="button" className="fb-ledger-more" aria-label={locale === "ar" ? "خيارات" : "More"} onClick={() => setMenuId((current) => current === transaction.id ? null : transaction.id)}><MoreVertical size={18} /></button>
+              {menuId === transaction.id ? (
+                <div className="fb-ledger-menu">
+                  <button type="button" onClick={() => { setEditing(transaction); setMenuId(null); }}>{locale === "ar" ? "تعديل" : "Edit"}</button>
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+        {!rows.length ? <Empty locale={locale} /> : null}
+      </div>
+      {editing && onChanged ? <EditTransactionModal data={data} locale={locale} transaction={editing} onClose={() => setEditing(null)} onSaved={(next) => { onChanged(next); setEditing(null); }} /> : null}
+    </>
+  );
+}
+
 function Overview({ data, fullData, locale, scope, onScope, onOpenAccount, onView, onAddWallet, onTxnChanged }: {
   data: DashboardData;
   fullData: DashboardData;
@@ -2868,14 +2920,13 @@ function Overview({ data, fullData, locale, scope, onScope, onOpenAccount, onVie
   const monthSpend = spaces.reduce((sum, space) => sum + monthSpendForSpace(fullData, space, month), 0);
   const monthIncome = spaces.reduce((sum, space) => sum + monthIncomeForSpace(fullData, space, month), 0);
   const monthNet = monthIncome - monthSpend;
+  const cardMinor = (data.personalAccounts ?? [])
+    .filter((account) => /card|credit|بطاقة/i.test(`${account.kind} ${account.name}`))
+    .reduce((sum, account) => sum + Number(account.balance_minor ?? account.opening_minor ?? 0), 0);
 
   return (
     <div className="dashboard-stack fast-home fb-overview">
       <div className="fb-overview-head">
-        <div>
-          <h2>{locale === "ar" ? "نظرة عامة" : "Overview"}</h2>
-          <p>{locale === "ar" ? "اختر الكل أو جمعية معيّنة" : "Choose all or one account"}</p>
-        </div>
         <select className="fb-scope-select" value={scope} onChange={(event) => onScope(event.target.value as AccountScope)} aria-label={locale === "ar" ? "اختر الجمعية" : "Choose account"}>
           <option value="all">{locale === "ar" ? "الكل" : "All"}</option>
           {fullData.spaces.filter((space) => (space.status ?? "active") !== "archived").map((space) => (
@@ -2884,26 +2935,22 @@ function Overview({ data, fullData, locale, scope, onScope, onOpenAccount, onVie
         </select>
       </div>
       <FbFinanceAlerts data={data} locale={locale} />
-      <article className="fb-card fb-accounts-total">
-        <div className="fb-card-head">
-          <h3>{locale === "ar" ? "المجموع" : "Total"}</h3>
-          <span className="fb-card-note">{scope === "all" ? (locale === "ar" ? "كل الجمعيات" : "All accounts") : (fullData.spaces.find((space) => space.id === scope) ? nameOf(fullData.spaces.find((space) => space.id === scope)!, locale) : "")}</span>
-        </div>
-        <b className={`fb-total-balance${totalBalance < 0 ? " amount-negative" : " amount-positive"}`}>{formatMoney(totalBalance, currency, locale)}</b>
-        <small className="fb-card-note">{locale === "ar" ? "كل حساب معزول — إيراد ومصروف ومساهمون لا يختلطون" : "Each account is isolated — income, spend, and members never mix"}</small>
+      <article className="fb-card fb-summary-card">
+        <h3>{locale === "ar" ? "الموجز" : "Summary"}</h3>
+        <div className="fb-summary-row"><span>{locale === "ar" ? "رصيد" : "Balance"}</span><b>{formatMoney(totalBalance, currency, locale)}</b></div>
+        <div className="fb-summary-row"><span>{locale === "ar" ? "بطاقات الائتمان" : "Credit cards"}</span><b className="amount-negative">{formatMoney(cardMinor, currency, locale)}</b></div>
+        <div className="fb-summary-row fb-summary-total"><span /><b className={totalBalance + cardMinor < 0 ? "amount-negative" : ""}>{formatMoney(totalBalance + cardMinor, currency, locale)}</b></div>
       </article>
 
       <article className="fb-card">
         <h3>{locale === "ar" ? "هذا الشهر" : "This month"}</h3>
         <div className="fb-month-grid">
           <div>
-            <div className="fb-summary-row"><span className="fb-up">↑</span><b className="amount-positive">{formatMoney(monthIncome, currency, locale)}</b></div>
-            <div className="fb-summary-row"><span className="fb-down">↓</span><b className="amount-negative">{formatMoney(monthSpend, currency, locale)}</b></div>
-            <div className="fb-summary-row fb-summary-total"><span /><b className={monthNet < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(monthNet, currency, locale)}</b></div>
+            <div className="fb-summary-row"><b className="amount-positive">{formatMoney(monthIncome, currency, locale)}</b><span className="fb-up">▲</span></div>
+            <div className="fb-summary-row"><b className="amount-negative">{formatMoney(-monthSpend, currency, locale)}</b><span className="fb-down">▼</span></div>
+            <div className="fb-summary-row fb-summary-total"><b className={monthNet < 0 ? "amount-negative" : ""}>{formatMoney(monthNet, currency, locale)}</b></div>
           </div>
-          <div className="fb-donut" aria-hidden>
-            <span style={{ ["--p" as string]: `${Math.min(100, Math.round((monthSpend / Math.max(monthIncome || monthSpend || 1, 1)) * 100))}%` }} />
-          </div>
+          <MonthDonut income={monthIncome} spend={monthSpend} />
         </div>
       </article>
 
@@ -2920,10 +2967,11 @@ function Overview({ data, fullData, locale, scope, onScope, onOpenAccount, onVie
           return (
             <div className="fb-month-grid">
               <div>
-                <div className="fb-summary-row"><span className="fb-up">↑</span><b className="amount-positive">{formatMoney(income, currency, locale)}</b></div>
-                <div className="fb-summary-row"><span className="fb-down">↓</span><b className="amount-negative">{formatMoney(spend, currency, locale)}</b></div>
-                <div className="fb-summary-row fb-summary-total"><span /><b className={net < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(net, currency, locale)}</b></div>
+                <div className="fb-summary-row"><b className="amount-positive">{formatMoney(income, currency, locale)}</b><span className="fb-up">▲</span></div>
+                <div className="fb-summary-row"><b className="amount-negative">{formatMoney(-spend, currency, locale)}</b><span className="fb-down">▼</span></div>
+                <div className="fb-summary-row fb-summary-total"><b className={net < 0 ? "amount-negative" : ""}>{formatMoney(net, currency, locale)}</b></div>
               </div>
+              <MonthDonut income={income} spend={spend} />
             </div>
           );
         })()}
@@ -2935,24 +2983,13 @@ function Overview({ data, fullData, locale, scope, onScope, onOpenAccount, onVie
           <button type="button" className="secondary-button compact" onClick={onAddWallet}><Plus size={14} />{t.newWallet}</button>
         </div>
         {spaces.length ? (
-          <div className="fb-account-cards">
-            {spaces.map((space) => {
-              const spend = monthSpendForSpace(fullData, space, month);
-              const income = monthIncomeForSpace(fullData, space, month);
-              return (
-                <button type="button" key={space.id} className="fb-account-card" onClick={() => onOpenAccount(space.id)}>
-                  <header>
-                    <strong>{nameOf(space, locale)}</strong>
-                    <small>{typeLabels[locale][space.type as keyof typeof typeLabels.ar] ?? space.type}</small>
-                  </header>
-                  <b className={space.balance_minor < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(space.balance_minor, space.currency, locale)}</b>
-                  <div className="fb-account-meta">
-                    <span>{locale === "ar" ? "صرف الشهر" : "Spent"} <em className="amount-negative">{formatMoney(spend, space.currency, locale)}</em></span>
-                    <span>{locale === "ar" ? "دخل الشهر" : "In"} <em className="amount-positive">{formatMoney(income, space.currency, locale)}</em></span>
-                  </div>
-                </button>
-              );
-            })}
+          <div className="fb-account-strip">
+            {spaces.map((space) => (
+              <button type="button" key={space.id} onClick={() => onOpenAccount(space.id)}>
+                <strong>{nameOf(space, locale)}</strong>
+                <b className={space.balance_minor < 0 ? "amount-negative" : ""}>{formatMoney(space.balance_minor, space.currency, locale)}</b>
+              </button>
+            ))}
           </div>
         ) : (
           <div className="empty-state"><WalletCards size={22} /><span>{locale === "ar" ? "ابدأ بإنشاء حسابك الأول." : "Start by creating your first account."}</span></div>
@@ -2964,7 +3001,7 @@ function Overview({ data, fullData, locale, scope, onScope, onOpenAccount, onVie
           <h3>{locale === "ar" ? "آخر العمليات" : "Recent"}</h3>
           <button type="button" className="text-link" onClick={() => onView("transactions")}>{locale === "ar" ? "الكل" : "All"}</button>
         </div>
-        <RecentTransactions data={data} locale={locale} onView={() => onView("transactions")} onChanged={onTxnChanged} />
+        <FbLedgerRows rows={sortTransactionsNewest(data.transactions.filter(isListedTransaction)).slice(0, 8)} data={data} locale={locale} onChanged={onTxnChanged} />
       </article>
     </div>
   );
@@ -2981,7 +3018,6 @@ function AccountLedger({ space, data, locale, onBack, onAdd, onTxnChanged, advan
 }) {
   const [monthOffset, setMonthOffset] = useState(0);
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [editing, setEditing] = useState<Transaction | null>(null);
   const cursor = new Date();
   cursor.setDate(1);
   cursor.setMonth(cursor.getMonth() + monthOffset);
@@ -3027,16 +3063,11 @@ function AccountLedger({ space, data, locale, onBack, onAdd, onTxnChanged, advan
           <h3>{monthLabel}</h3>
           <button type="button" className="icon-button" onClick={() => setMonthOffset((n) => n + 1)} aria-label="next">›</button>
         </div>
-        <div className="transaction-list">
-          {rows.length ? rows.map((transaction) => (
-            <TransactionRow key={transaction.id} transaction={transaction} data={data} locale={locale} onEdit={setEditing} />
-          )) : <Empty locale={locale} />}
-        </div>
+        <FbLedgerRows rows={rows} data={data} locale={locale} onChanged={onTxnChanged} />
       </article>
       <button type="button" className="advanced-toggle" onClick={() => setShowAdvanced(true)}>
         {locale === "ar" ? "المزيد عن هذا الحساب (أعضاء، أدوار، أدوات متقدمة)" : "More about this account (members, roles, advanced)"}
       </button>
-      {editing && <EditTransactionModal data={data} locale={locale} transaction={editing} onClose={() => setEditing(null)} onSaved={(next) => { onTxnChanged(next); setEditing(null); }} />}
     </div>
   );
 }
@@ -5445,6 +5476,7 @@ function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState<Array<{ id: string; categoryId: string; amount: string }>>([{ id: "line-1", categoryId: "", amount: "" }]);
   const [occurredTime, setOccurredTime] = useState(() => new Date().toTimeString().slice(0, 5));
+  const [pickerFor, setPickerFor] = useState<string | null>(null);
   const [scheduled, setScheduled] = useState(false);
   const [repeatEvery, setRepeatEvery] = useState("1");
   const [repeatType, setRepeatType] = useState<"monthly" | "once">("monthly");
@@ -5730,19 +5762,26 @@ function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose
             <div className="fb-split-line" key={line.id}>
               {lines.length > 1 ? <button type="button" className="fb-line-remove" onClick={() => applyLines(lines.filter((item) => item.id !== line.id))}>−</button> : <span />}
               <input inputMode="decimal" value={line.amount} placeholder={locale === "ar" ? "القيمة" : "Amount"} onChange={(event) => applyLines(lines.map((item) => item.id === line.id ? { ...item, amount: event.target.value.replace(/[^\d.]/g, "") } : item))} />
-              <label className="fb-cat-drop">
-                {Icon ? <i className="fb-cat-icon" style={{ background: selected?.color }}><Icon size={16} /></i> : null}
-                <select
-                  aria-label={locale === "ar" ? "تحديد الفئة" : "Choose category"}
-                  value={line.categoryId}
-                  onChange={(event) => applyLines(lines.map((item) => item.id === line.id ? { ...item, categoryId: event.target.value } : item))}
-                >
-                  <option value="">{locale === "ar" ? "تحديد الفئة" : "Choose category"}</option>
-                  {FB_CATEGORIES.filter((item) => item.kind === categoryKind).map((item) => (
-                    <option key={item.id} value={item.id}>{locale === "ar" ? item.ar : item.en}</option>
-                  ))}
-                </select>
-              </label>
+              <div className="fb-cat-drop">
+                <button type="button" className="fb-category-pick" aria-expanded={pickerFor === line.id} onClick={() => setPickerFor(pickerFor === line.id ? null : line.id)}>
+                  {Icon ? <i style={{ background: selected?.color }}><Icon size={16} /></i> : <i />}
+                  <span>{selected ? (locale === "ar" ? selected.ar : selected.en) : (locale === "ar" ? "تحديد الفئة" : "Choose category")}</span>
+                  <ChevronDown size={16} />
+                </button>
+                {pickerFor === line.id ? (
+                  <div className="fb-cat-menu" role="listbox">
+                    {FB_CATEGORIES.filter((item) => item.kind === categoryKind).map((item) => {
+                      const ItemIcon = item.icon;
+                      return (
+                        <button type="button" key={item.id} role="option" aria-selected={item.id === line.categoryId} onClick={() => { applyLines(lines.map((row) => row.id === line.id ? { ...row, categoryId: item.id } : row)); setPickerFor(null); }}>
+                          <i style={{ background: item.color }}><ItemIcon size={15} /></i>
+                          <span>{locale === "ar" ? item.ar : item.en}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
             </div>
           );
         })}
