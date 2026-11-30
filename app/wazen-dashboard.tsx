@@ -30,7 +30,6 @@ import {
   FbImportExportPage,
   FbNetWorthPage,
   FbOptionsPage,
-  FbScheduledPage,
   FbSubscriptionsPage,
 } from "../components/fast/fb-pages";
 import { isPeriodLocked } from "../lib/accounting-periods";
@@ -2399,7 +2398,7 @@ export function WazenDashboard() {
                 </details>
               </div>)}
           {activeView === "transactions" && <TransactionsView data={scopedDashboard} locale={locale} onChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث العملية" : "Transaction updated"); }} />}
-          {activeView === "scheduled" && <FbScheduledPage data={scopedDashboard} locale={locale} />}
+          {activeView === "scheduled" && <ScheduledView data={scopedDashboard} locale={locale} />}
           {activeView === "subscriptions" && <FbSubscriptionsPage data={scopedDashboard} locale={locale} />}
           {activeView === "accounts" && (
             <FbAccountsPage
@@ -4787,6 +4786,162 @@ function TransactionsView({ data, locale, onChanged }: { data: DashboardData; lo
         </aside>
       ) : null}
       {editing ? <EditTransactionModal data={data} locale={locale} transaction={editing} onClose={() => setEditing(null)} onSaved={(next) => { onChanged(next); setEditing(null); }} /> : null}
+    </div>
+  );
+}
+
+function ScheduledView({ data, locale }: { data: DashboardData; locale: Locale }) {
+  const [filterOpen, setFilterOpen] = useState(true);
+  const [categoryQ, setCategoryQ] = useState("");
+  const [accountId, setAccountId] = useState("all");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+  const [notesQ, setNotesQ] = useState("");
+  const [showExpenses, setShowExpenses] = useState(true);
+  const [showIncome, setShowIncome] = useState(true);
+  const [showTransfers, setShowTransfers] = useState(false);
+  const [showDebts, setShowDebts] = useState(false);
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const currency = data.spaces[0]?.currency ?? "OMR";
+  const thisKey = new Date().toISOString().slice(0, 7);
+  const next = new Date();
+  next.setMonth(next.getMonth() + 1);
+  const nextKey = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}`;
+  const clearFilters = () => {
+    setCategoryQ("");
+    setAccountId("all");
+    setFromDate("");
+    setToDate("");
+    setNotesQ("");
+    setShowExpenses(true);
+    setShowIncome(true);
+    setShowTransfers(false);
+    setShowDebts(false);
+  };
+  const rows = useMemo(() => {
+    const categoryNeedle = categoryQ.trim().toLowerCase();
+    const notesNeedle = notesQ.trim().toLowerCase();
+    return [...(data.personalOccurrences ?? [])]
+      .filter((row) => row.status !== "skipped")
+      .filter((row) => accountId === "all" || row.space_id === accountId)
+      .filter((row) => {
+        const day = String(row.due_at).slice(0, 10);
+        if (fromDate && day < fromDate) return false;
+        if (toDate && day > toDate) return false;
+        return true;
+      })
+      .filter((row) => {
+        const kind = String(row.rule_kind ?? "expense");
+        const name = `${row.rule_name ?? ""} ${row.rule_category ?? ""}`;
+        if (/دين|سلف|debt|loan/i.test(name)) return showDebts;
+        if (/تحويل|transfer/i.test(name) || kind === "transfer") return showTransfers;
+        if (kind === "income") return showIncome;
+        return showExpenses;
+      })
+      .filter((row) => {
+        if (!categoryNeedle) return true;
+        const label = `${row.rule_name ?? ""} ${row.rule_category ?? ""}`.toLowerCase();
+        const category = fbCategoryForName(label);
+        return label.includes(categoryNeedle) || (locale === "ar" ? category?.ar : category?.en)?.toLowerCase().includes(categoryNeedle);
+      })
+      .filter((row) => {
+        if (!notesNeedle) return true;
+        return `${row.rule_name ?? ""} ${row.rule_category ?? ""} ${row.period_key}`.toLowerCase().includes(notesNeedle);
+      })
+      .sort((a, b) => String(a.due_at).localeCompare(String(b.due_at)))
+      .slice(0, 120);
+  }, [accountId, categoryQ, data.personalOccurrences, fromDate, locale, notesQ, showDebts, showExpenses, showIncome, showTransfers, toDate]);
+  const signed = (row: NonNullable<DashboardData["personalOccurrences"]>[number]) =>
+    row.rule_kind === "income" ? row.expected_minor : -Math.abs(row.expected_minor);
+  const thisMonth = rows.filter((row) => String(row.due_at).startsWith(thisKey)).reduce((sum, row) => sum + signed(row), 0);
+  const nextMonth = rows.filter((row) => String(row.due_at).startsWith(nextKey)).reduce((sum, row) => sum + signed(row), 0);
+
+  return (
+    <div className="fb-txns-page">
+      <article className="fb-card fb-ledger-card fb-txns-list">
+        <div className="fb-ledger-head">
+          <span />
+          <strong className="fb-scheduled-title">{locale === "ar" ? "المعاملات المجدولة" : "Scheduled"}</strong>
+          <button type="button" className="fb-filter-toggle" onClick={() => setFilterOpen((value) => !value)} aria-label={locale === "ar" ? "تصفية" : "Filter"}>
+            <Search size={18} />
+          </button>
+        </div>
+        <div className="fb-ledger-list">
+          {rows.map((row) => {
+            const positive = row.rule_kind === "income";
+            const space = data.spaces.find((item) => item.id === row.space_id);
+            const label = row.rule_name || row.period_key;
+            const category = fbCategoryForName(`${label} ${row.rule_category ?? ""}`);
+            const Icon = category?.icon ?? Repeat2;
+            const amount = positive ? row.expected_minor : -Math.abs(row.expected_minor);
+            return (
+              <div key={row.id} className={`fb-txn is-${positive ? "income" : "expense"}`}>
+                <span className="fb-txn-band" />
+                <i className="fb-cat-icon" style={{ background: category?.color ?? (positive ? "#43a047" : "#5c6bc0") }}><Icon size={16} /></i>
+                <div className="fb-txn-copy">
+                  <strong>{label}{row.rule_category ? ` · ${row.rule_category}` : ""}</strong>
+                  <small>{space ? nameOf(space, locale) : "—"}</small>
+                </div>
+                <div className="fb-txn-value">
+                  <b className={positive ? "amount-positive" : ""}>{formatMoney(amount, space?.currency ?? currency, locale)}</b>
+                  <small>{fbTxnDate(row.due_at)}</small>
+                </div>
+                <button type="button" className="fb-ledger-more" aria-label={locale === "ar" ? "خيارات" : "More"} onClick={() => setMenuId((current) => current === row.id ? null : row.id)}><MoreVertical size={18} /></button>
+                {menuId === row.id ? (
+                  <div className="fb-ledger-menu">
+                    <button type="button" onClick={() => setMenuId(null)}>{locale === "ar" ? "تأكيد الآن" : "Confirm now"}</button>
+                    <button type="button" onClick={() => setMenuId(null)}>{locale === "ar" ? "تخطي" : "Skip"}</button>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+          {!rows.length ? <p className="modal-note" style={{ padding: 16 }}>{locale === "ar" ? "لا معاملات مجدولة." : "No scheduled items."}</p> : null}
+        </div>
+        <div className="fb-scheduled-footer">
+          <div className="fb-summary-row"><span>{locale === "ar" ? "هذا الشهر" : "This month"}</span><b className={thisMonth < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(thisMonth, currency, locale)}</b></div>
+          <div className="fb-summary-row"><span>{locale === "ar" ? "الشهر القادم" : "Next month"}</span><b className={nextMonth < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(nextMonth, currency, locale)}</b></div>
+        </div>
+      </article>
+      {filterOpen ? (
+        <aside className="fb-card fb-txns-filter">
+          <h3>{locale === "ar" ? "تصفية" : "Filter"}</h3>
+          <label className="fb-filter-field">
+            <span>{locale === "ar" ? "الفئة" : "Category"}</span>
+            <input value={categoryQ} onChange={(event) => setCategoryQ(event.target.value)} />
+          </label>
+          <label className="fb-filter-field">
+            <span>{locale === "ar" ? "الحساب" : "Account"}</span>
+            <select value={accountId} onChange={(event) => setAccountId(event.target.value)}>
+              <option value="all">{locale === "ar" ? "جميع الحسابات" : "All accounts"}</option>
+              {data.spaces.filter((space) => (space.status ?? "active") !== "archived").map((space) => (
+                <option key={space.id} value={space.id}>{nameOf(space, locale)}</option>
+              ))}
+            </select>
+          </label>
+          <div className="fb-filter-dates">
+            <label className="fb-filter-field">
+              <span>{locale === "ar" ? "من" : "From"}</span>
+              <input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} />
+            </label>
+            <label className="fb-filter-field">
+              <span>{locale === "ar" ? "إلى" : "To"}</span>
+              <input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} />
+            </label>
+          </div>
+          <label className="fb-filter-field">
+            <span>{locale === "ar" ? "ملاحظات" : "Notes"}</span>
+            <input value={notesQ} onChange={(event) => setNotesQ(event.target.value)} />
+          </label>
+          <div className="fb-filter-group">
+            <label><input type="checkbox" checked={showExpenses} onChange={(event) => setShowExpenses(event.target.checked)} />{locale === "ar" ? "مصاريف" : "Expenses"}</label>
+            <label><input type="checkbox" checked={showIncome} onChange={(event) => setShowIncome(event.target.checked)} />{locale === "ar" ? "إيرادات" : "Income"}</label>
+            <label><input type="checkbox" checked={showTransfers} onChange={(event) => setShowTransfers(event.target.checked)} />{locale === "ar" ? "تحويل بين الحسابات" : "Transfers"}</label>
+            <label><input type="checkbox" checked={showDebts} onChange={(event) => setShowDebts(event.target.checked)} />{locale === "ar" ? "ديون/سلف" : "Debts/loans"}</label>
+          </div>
+          <button type="button" className="text-link fb-filter-cancel" onClick={clearFilters}>{locale === "ar" ? "إلغاء" : "Clear"}</button>
+        </aside>
+      ) : null}
     </div>
   );
 }
