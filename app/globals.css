@@ -3714,6 +3714,23 @@ details.fb-card summary { cursor: pointer; font-weight: 700; }
   min-height: 36px;
   padding: 0 4px;
 }
+.fb-ccards-page { display: grid; gap: 12px; }
+.fb-ccards-due {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  background: #f7f7f7; font-size: 15px; font-weight: 600;
+}
+.fb-ccards-due b { direction: ltr; unicode-bidi: plaintext; font-size: 18px; }
+.fb-ccard { display: grid; gap: 10px; padding: 16px; position: relative; }
+.fb-ccard-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.fb-ccard-head strong { display: block; font-size: 15px; font-weight: 600; }
+.fb-ccard-head small { color: #9e9e9e; font-size: 12px; }
+.fb-ccard-head > b { font-size: 22px; font-weight: 700; direction: ltr; unicode-bidi: plaintext; }
+.fb-ccard-progress { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
+.fb-ccard-metrics { display: grid; gap: 4px; font-size: 13px; color: #757575; }
+.fb-ccard-metrics div { display: flex; justify-content: space-between; gap: 10px; }
+.fb-ccard-metrics b { color: #212121; direction: ltr; unicode-bidi: plaintext; font-weight: 600; }
+.fb-ccard-tools { position: relative; display: flex; gap: 2px; justify-content: flex-start; }
+.fb-ccard-tools .item-mini { border: 0; background: transparent; color: #9e9e9e; cursor: pointer; padding: 6px; }
 .fb-accounts-page { display: grid; gap: 12px; }
 .fb-accounts-total { position: relative; padding: 12px 16px; }
 .fb-total-toggle {

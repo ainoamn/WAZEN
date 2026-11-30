@@ -274,20 +274,20 @@ async function ensureUser(db: D1Database, user: RequestUser) {
   const createdAt = now();
   const existing = await db.prepare("SELECT id FROM users WHERE id=?").bind(user.id).first<{ id: string }>();
   if (!existing) {
-    await db
-      .prepare(`INSERT INTO users (id, email, display_name, locale, currency, created_at)
+  await db
+    .prepare(`INSERT INTO users (id, email, display_name, locale, currency, created_at)
         VALUES (?, ?, ?, 'ar', 'OMR', ?)`)
-      .bind(user.id, user.email, user.displayName, createdAt)
-      .run();
+    .bind(user.id, user.email, user.displayName, createdAt)
+    .run();
   }
 
   if (!existing) {
-    await db.batch([
+  await db.batch([
       db.prepare(`INSERT INTO customer_profiles (user_id,status,country,last_seen_at,created_at) VALUES (?,'active','OM',?,?)
-        ON CONFLICT(user_id) DO UPDATE SET last_seen_at=excluded.last_seen_at`).bind(user.id, createdAt, createdAt),
-    ]);
+      ON CONFLICT(user_id) DO UPDATE SET last_seen_at=excluded.last_seen_at`).bind(user.id, createdAt, createdAt),
+  ]);
     await ensureBootstrapPlatformRole(db, user.id, user.email, createdAt);
-    await ensureDefaultTenant(db, user);
+  await ensureDefaultTenant(db, user);
   }
 
   try {
@@ -1038,7 +1038,7 @@ async function loadDashboard(db: D1Database, userId: string, options?: { refresh
       }
     }
     const ledger = ledgerBySpace.get(space.id);
-    return {
+  return {
       ...space,
       balance_minor: balanceMinor,
       goal_minor: membersDue > 0 ? membersDue : (planGoal || space.goal_minor),
@@ -1182,13 +1182,13 @@ export async function GET(request: Request) {
     const user = await authenticateRequest(db, request);
     if (!user) return unauthenticatedResponse();
     return await runWithDbUser(user.id, async () => {
-      assertApiScope(user, "wallets:read");
+    assertApiScope(user, "wallets:read");
       const url = new URL(request.url);
       if (url.searchParams.get("view") === "revision") {
         const revision = await readDashboardRevision(db, user.id);
         return Response.json({ revision }, { headers: { "Cache-Control": "no-store" } });
       }
-      await ensureUser(db, user);
+    await ensureUser(db, user);
       const { getActivePlanEntitlements } = await import("../../../services/admin/billing-service");
       const entitlements = await getActivePlanEntitlements(db, user.id);
       let dashboard: Awaited<ReturnType<typeof loadDashboard>>;
@@ -1730,13 +1730,19 @@ export async function POST(request: Request) {
       const parsed = z.object({
         spaceId: z.string().min(1).max(120),
         name: z.string().trim().min(2).max(80),
-        kind: z.enum(["bank", "cash", "wallet"]).default("bank"),
+        kind: z.enum(["bank", "cash", "wallet", "credit"]).default("bank"),
         opening: z.union([z.string(), z.number()]).optional(),
       }).safeParse(payload);
       if (!parsed.success) throw new ApiError(400, "INVALID_ACCOUNT");
       const space = await authorizeSpace(db, user, parsed.data.spaceId, "transact", ["personal"]);
       let openingMinor = 0;
-      try { if (parsed.data.opening !== undefined && parsed.data.opening !== "") openingMinor = parseNonNegativeMoneyToMinor(parsed.data.opening, space.currency); } catch { throw new ApiError(400, "INVALID_AMOUNT"); }
+      try {
+        if (parsed.data.opening !== undefined && parsed.data.opening !== "") {
+          openingMinor = parsed.data.kind === "credit"
+            ? parseMoneyToMinor(parsed.data.opening, space.currency)
+            : parseNonNegativeMoneyToMinor(parsed.data.opening, space.currency);
+        }
+      } catch { throw new ApiError(400, "INVALID_AMOUNT"); }
       const createdAt = now();
       await db.batch([
         db.prepare("INSERT INTO personal_accounts (id,space_id,name,kind,opening_minor,status,created_at) VALUES (?,?,?,?,?,'active',?)")
@@ -1911,7 +1917,7 @@ export async function POST(request: Request) {
       const parsed = z.object({
         accountId: z.string().min(1).max(120),
         name: z.string().trim().min(2).max(80),
-        kind: z.enum(["bank", "cash", "wallet"]).default("bank"),
+        kind: z.enum(["bank", "cash", "wallet", "credit"]).default("bank"),
         opening: z.union([z.string(), z.number()]).optional(),
       }).safeParse(payload);
       if (!parsed.success) throw new ApiError(400, "INVALID_ACCOUNT");
@@ -1919,7 +1925,13 @@ export async function POST(request: Request) {
       if (!account) throw new ApiError(404, "ACCOUNT_NOT_FOUND");
       const space = await authorizeSpace(db, user, account.space_id, "transact", ["personal"]);
       let openingMinor = 0;
-      try { if (parsed.data.opening !== undefined && parsed.data.opening !== "") openingMinor = parseNonNegativeMoneyToMinor(parsed.data.opening, space.currency); } catch { throw new ApiError(400, "INVALID_AMOUNT"); }
+      try {
+        if (parsed.data.opening !== undefined && parsed.data.opening !== "") {
+          openingMinor = parsed.data.kind === "credit"
+            ? parseMoneyToMinor(parsed.data.opening, space.currency)
+            : parseNonNegativeMoneyToMinor(parsed.data.opening, space.currency);
+        }
+      } catch { throw new ApiError(400, "INVALID_AMOUNT"); }
       const createdAt = now();
       await db.batch([
         db.prepare("UPDATE personal_accounts SET name=?, kind=?, opening_minor=? WHERE id=?").bind(parsed.data.name, parsed.data.kind, openingMinor, account.id),
@@ -2710,7 +2722,7 @@ export async function POST(request: Request) {
         } catch { /* invite is best-effort when contact email is added */ }
       }
     } else if (action === "addTransaction") {
-      const parsed = z.object({ spaceId: z.string().min(1).max(120), kind: z.enum(["expense", "income", "contribution", "reimbursement"]), allocation: z.enum(["general", "mandatory", "personal_reserve"]), description: z.string().trim().min(2).max(300), amount: z.union([z.string(),z.number()]), memberId: z.string().max(120).optional(), selectedIds: z.array(z.string().min(1).max(160)).max(120).optional(), occurredAt: z.iso.datetime().optional() }).safeParse(payload);
+      const parsed = z.object({ spaceId: z.string().min(1).max(120), kind: z.enum(["expense", "income", "contribution", "reimbursement"]), allocation: z.enum(["general", "mandatory", "personal_reserve"]), description: z.string().trim().min(2).max(300), amount: z.union([z.string(),z.number()]), memberId: z.string().max(120).optional(), accountId: z.string().max(120).optional(), selectedIds: z.array(z.string().min(1).max(160)).max(120).optional(), occurredAt: z.iso.datetime().optional() }).safeParse(payload);
       if (!parsed.success) throw new ApiError(400, "INVALID_TRANSACTION");
       const { spaceId, allocation, description } = parsed.data;
       let kind = parsed.data.kind;
@@ -2878,7 +2890,13 @@ export async function POST(request: Request) {
         statements.push(db.prepare("UPDATE members SET paid_minor = paid_minor + ? WHERE id = ? AND space_id = ?")
           .bind(amountMinor, memberId, spaceId));
       }
-      statements.push(prepareAudit(db, { userId: user.id, action: "transaction.created", entityType: "transaction", entityId: transactionId, metadata: { spaceId, kind, allocation: bookedAllocation, amountMinor, memberId }, createdAt }));
+      if (parsed.data.accountId) {
+        const account = await db.prepare("SELECT id FROM personal_accounts WHERE id=? AND space_id=? AND status='active'")
+          .bind(parsed.data.accountId, spaceId).first();
+        if (!account) throw new ApiError(400, "INVALID_ACCOUNT");
+        statements.push(db.prepare("UPDATE transactions SET account_id=? WHERE id=?").bind(parsed.data.accountId, transactionId));
+      }
+      statements.push(prepareAudit(db, { userId: user.id, action: "transaction.created", entityType: "transaction", entityId: transactionId, metadata: { spaceId, kind, allocation: bookedAllocation, amountMinor, memberId, accountId: parsed.data.accountId ?? null }, createdAt }));
       statements.push(await periodWriteEvent(db, user, spaceId, occurredAt, {
         action: "transaction.created",
         entityType: "transaction",
@@ -3175,15 +3193,15 @@ export async function POST(request: Request) {
           prepareAudit(db, { userId: user.id, action: "expense.share_paid_to_fund", entityType: "settlement", entityId: settlement.id, metadata: { amountMinor: settlement.amount_minor }, createdAt }),
         ]);
       } else if (fromFund) {
-        if (Number(settlement.balance_minor) < Number(settlement.amount_minor)) throw new ApiError(409, "INSUFFICIENT_FUNDS");
+      if (Number(settlement.balance_minor) < Number(settlement.amount_minor)) throw new ApiError(409, "INSUFFICIENT_FUNDS");
         const payout = await fundPayoutStatements(db, { userId: user.id, settlement, createdAt });
-        await db.batch([
-          db.prepare("INSERT INTO financial_operation_claims (operation_type,resource_id,idempotency_key,created_at) VALUES ('trip_settlement',?,?,?)").bind(settlement.id, idempotencyKey, createdAt),
-          db.prepare("UPDATE settlements SET status='settled',settled_at=? WHERE id=? AND status='pending'").bind(createdAt, settlement.id),
-          db.prepare("UPDATE spaces SET balance_minor=balance_minor-? WHERE id=?").bind(settlement.amount_minor, settlement.space_id),
+      await db.batch([
+        db.prepare("INSERT INTO financial_operation_claims (operation_type,resource_id,idempotency_key,created_at) VALUES ('trip_settlement',?,?,?)").bind(settlement.id, idempotencyKey, createdAt),
+        db.prepare("UPDATE settlements SET status='settled',settled_at=? WHERE id=? AND status='pending'").bind(createdAt, settlement.id),
+        db.prepare("UPDATE spaces SET balance_minor=balance_minor-? WHERE id=?").bind(settlement.amount_minor, settlement.space_id),
           ...payout,
-          prepareAudit(db, { userId: user.id, action: "trip.reimbursement_settled", entityType: "settlement", entityId: settlement.id, metadata: { amountMinor: settlement.amount_minor }, createdAt }),
-        ]);
+        prepareAudit(db, { userId: user.id, action: "trip.reimbursement_settled", entityType: "settlement", entityId: settlement.id, metadata: { amountMinor: settlement.amount_minor }, createdAt }),
+      ]);
       } else {
         await postPeerMemberSettlement(db, {
           userId: user.id,
@@ -3548,11 +3566,11 @@ export async function POST(request: Request) {
             .bind(transactionId, parsed.data.spaceId, user.id, member.id, "contribution", split.mandatoryMinor, description, description, occurredAt, createdAt),
           db.prepare("UPDATE spaces SET balance_minor = balance_minor + ? WHERE id = ?").bind(split.mandatoryMinor, parsed.data.spaceId),
           db.prepare("UPDATE members SET paid_minor = paid_minor + ? WHERE id = ? AND space_id = ?").bind(split.mandatoryMinor, member.id, parsed.data.spaceId),
-          db.prepare("INSERT INTO journal_entries (id,space_id,transaction_id,created_by,description,status,occurred_at,created_at) VALUES (?,?,?,?,?,'posted',?,?)")
+        db.prepare("INSERT INTO journal_entries (id,space_id,transaction_id,created_by,description,status,occurred_at,created_at) VALUES (?,?,?,?,?,'posted',?,?)")
             .bind(entryId, parsed.data.spaceId, transactionId, user.id, description, occurredAt, createdAt),
-          db.prepare("INSERT INTO journal_lines (id,entry_id,account_code,member_id,debit_minor,credit_minor,created_at) VALUES (?,?,?,?,?,?,?)")
+        db.prepare("INSERT INTO journal_lines (id,entry_id,account_code,member_id,debit_minor,credit_minor,created_at) VALUES (?,?,?,?,?,?,?)")
             .bind(crypto.randomUUID(), entryId, "asset:cash", member.id, split.mandatoryMinor, 0, createdAt),
-          db.prepare("INSERT INTO journal_lines (id,entry_id,account_code,member_id,debit_minor,credit_minor,created_at) VALUES (?,?,?,?,?,?,?)")
+        db.prepare("INSERT INTO journal_lines (id,entry_id,account_code,member_id,debit_minor,credit_minor,created_at) VALUES (?,?,?,?,?,?,?)")
             .bind(crypto.randomUUID(), entryId, "income:contribution", member.id, 0, split.mandatoryMinor, createdAt),
         );
       }
