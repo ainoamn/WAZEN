@@ -3551,25 +3551,50 @@ html[data-theme="dark"] .app-shell.fast-shell .transaction-list,
 html[data-theme="dark"] .app-shell.fast-shell .panel.transaction-table-panel { background: var(--surface); }
 
 /* Accounts-first FastBudget layout */
+.fb-txns-page { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 12px; align-items: start; }
+.fb-txns-list { min-width: 0; }
+.fb-txns-filter { display: grid; gap: 12px; padding: 16px; position: sticky; top: 12px; }
+.fb-txns-filter h3 { margin: 0; font-size: 16px; font-weight: 700; }
+.fb-filter-field { display: grid; gap: 4px; font-size: 12px; color: #757575; }
+.fb-filter-field input { border: 0; border-bottom: 1px solid #e0e0e0; background: transparent; padding: 8px 0; font: inherit; color: #212121; outline: none; }
+.fb-filter-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.fb-filter-group { display: grid; gap: 8px; font-size: 14px; }
+.fb-filter-group label { display: flex; align-items: center; gap: 8px; }
+.fb-filter-cancel { justify-self: start; color: #1e88e5; }
 .fb-ledger-card { padding: 0; overflow: hidden; }
+.fb-ledger-head { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid #f0f0f0; }
 .fb-ledger-month, .fb-ledger-total, .fb-ledger-search { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; }
-.fb-ledger-month button, .fb-ledger-more { border: 0; background: transparent; cursor: pointer; color: #616161; font: inherit; font-size: 20px; }
+.fb-ledger-head .fb-ledger-month { padding: 0; justify-content: center; }
+.fb-ledger-month button, .fb-ledger-more, .fb-filter-toggle { border: 0; background: transparent; cursor: pointer; color: #616161; font: inherit; font-size: 20px; }
 .fb-ledger-month strong { font-size: 16px; font-weight: 600; }
+.fb-ledger-net { direction: ltr; unicode-bidi: plaintext; white-space: nowrap; font-size: 15px; font-weight: 700; }
 .fb-ledger-search { border-top: 1px solid #f0f0f0; }
 .fb-ledger-search input { width: 100%; border: 0; background: transparent; font: inherit; outline: none; }
 .fb-ledger-total { border-top: 1px solid #f0f0f0; font-size: 13px; color: #757575; }
 .fb-ledger-total b { font-size: 14px; }
-.fb-ledger-list { border-top: 1px solid #f0f0f0; }
-.fb-txn { position: relative; display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid #f3f3f3; background: #fff; }
+.fb-ledger-list { border-top: 0; }
+.fb-txn { position: relative; display: flex; align-items: center; gap: 8px; padding: 8px 6px; border-bottom: 1px solid #f3f3f3; background: #fff; }
+.fb-txn .fb-txn-copy { flex: 1; }
 .fb-txn-band { width: 4px; align-self: stretch; border-radius: 2px; background: #9e9e9e; }
 .fb-txn.is-expense .fb-txn-band, .fb-txn.is-reimbursement .fb-txn-band { background: #f44336; }
 .fb-txn.is-income .fb-txn-band, .fb-txn.is-contribution .fb-txn-band { background: #43a047; }
+.fb-txn-check { display: grid; place-items: center; margin: 0; }
+.fb-txn-check input { width: 16px; height: 16px; accent-color: #1e88e5; }
+.fb-txn-copy, .fb-txn-value { display: grid; gap: 2px; min-width: 0; }
+.fb-txn-copy strong, .fb-txn-value b { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-txn-copy small, .fb-txn-value small { color: #9e9e9e; font-size: 12px; }
+.fb-txn-value { text-align: end; justify-items: end; }
+.fb-txn-value b { direction: ltr; unicode-bidi: plaintext; white-space: nowrap; }
 .fb-txn-main { flex: 1; min-width: 0; }
 .fb-txn-line { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .fb-txn-line strong { font-size: 14px; font-weight: 500; }
 .fb-txn-line small { color: #9e9e9e; font-size: 12px; }
 .fb-txn-line b { direction: ltr; unicode-bidi: plaintext; white-space: nowrap; font-weight: 600; }
-.fb-txn .fb-ledger-menu { top: 36px; }
+.fb-txn .fb-ledger-menu { top: 36px; inset-inline-end: 8px; }
+@media (max-width: 980px) {
+  .fb-txns-page { grid-template-columns: 1fr; }
+  .fb-txns-filter { position: static; }
+}
 .fb-goal-square { background: #fff; border-radius: 16px; padding: 12px 14px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
 .fb-goal-body { display: grid; grid-template-columns: 1fr 120px; gap: 8px; align-items: center; }
 .fb-goal-body small { display: block; color: #9e9e9e; font-size: 12px; }

@@ -2894,15 +2894,13 @@ function FbLedgerRows({ rows, data, locale, onChanged }: { rows: Transaction[]; 
             <div key={transaction.id} className={`fb-txn is-${transaction.kind}${isLiveTransaction(transaction) ? "" : " is-inactive"}`}>
               <span className="fb-txn-band" />
               <i className="fb-cat-icon" style={{ background: category?.color ?? "#9e9e9e" }}><Icon size={16} /></i>
-              <div className="fb-txn-main">
-                <div className="fb-txn-line">
-                  <strong>{transactionName(transaction, locale)}</strong>
-                  <b className={positive ? "amount-positive" : "amount-negative"}>{formatMoney(amount, space?.currency ?? "OMR", locale)}</b>
-                </div>
-                <div className="fb-txn-line">
-                  <small>{space ? nameOf(space, locale) : "—"}</small>
-                  <small>{new Date(transaction.occurred_at).toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB")}</small>
-                </div>
+              <div className="fb-txn-copy">
+                <strong>{transactionName(transaction, locale)}</strong>
+                <small>{space ? nameOf(space, locale) : "—"}</small>
+              </div>
+              <div className="fb-txn-value">
+                <b className={positive ? "amount-positive" : ""}>{formatMoney(amount, space?.currency ?? "OMR", locale)}</b>
+                <small>{fbTxnDate(transaction.occurred_at)}</small>
               </div>
               <button type="button" className="fb-ledger-more" aria-label={locale === "ar" ? "خيارات" : "More"} onClick={() => setMenuId((current) => current === transaction.id ? null : transaction.id)}><MoreVertical size={18} /></button>
               {menuId === transaction.id ? (
@@ -4571,29 +4569,94 @@ function MembersTable({ members, locale, currency, data, spaceId, tripUsesFundCa
   );
 }
 
+function fbTxnDate(value: string) {
+  const stamp = new Date(value);
+  if (Number.isNaN(stamp.getTime())) return value.slice(0, 10).replace(/-/g, "/");
+  return `${stamp.getFullYear()}/${String(stamp.getMonth() + 1).padStart(2, "0")}/${String(stamp.getDate()).padStart(2, "0")}`;
+}
+
 function TransactionsView({ data, locale, onChanged }: { data: DashboardData; locale: Locale; onChanged: WritePatch }) {
-  const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<Transaction | null>(null);
   const [working, setWorking] = useState(false);
   const [monthOffset, setMonthOffset] = useState(0);
   const [menuId, setMenuId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [filterOpen, setFilterOpen] = useState(true);
+  const [categoryQ, setCategoryQ] = useState("");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+  const [notesQ, setNotesQ] = useState("");
+  const [showVerified, setShowVerified] = useState(true);
+  const [showUnverified, setShowUnverified] = useState(true);
+  const [showExpenses, setShowExpenses] = useState(true);
+  const [showIncome, setShowIncome] = useState(true);
+  const [showTransfers, setShowTransfers] = useState(false);
   const cursor = new Date();
   cursor.setDate(1);
   cursor.setMonth(cursor.getMonth() + monthOffset);
   const monthKey = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, "0")}`;
   const monthLabel = cursor.toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB", { month: "long", year: "numeric" });
+  const clearFilters = () => {
+    setCategoryQ("");
+    setFromDate("");
+    setToDate("");
+    setNotesQ("");
+    setShowVerified(true);
+    setShowUnverified(true);
+    setShowExpenses(true);
+    setShowIncome(true);
+    setShowTransfers(false);
+  };
   const rows = useMemo(() => {
+    const categoryNeedle = categoryQ.trim().toLowerCase();
+    const notesNeedle = notesQ.trim().toLowerCase();
     const filtered = data.transactions
       .filter(isListedTransaction)
       .filter((transaction) => String(transaction.occurred_at).slice(0, 7) === monthKey)
-      .filter((transaction) => !query.trim() || matchesEntryNo(transaction.seq_no, query) || transactionName(transaction, locale).toLowerCase().includes(query.toLowerCase()));
+      .filter((transaction) => {
+        const day = String(transaction.occurred_at).slice(0, 10);
+        if (fromDate && day < fromDate) return false;
+        if (toDate && day > toDate) return false;
+        return true;
+      })
+      .filter((transaction) => {
+        const transfer = isPeerSettlementTransfer(transaction);
+        if (transfer) return showTransfers;
+        if (["income", "contribution"].includes(transaction.kind)) return showIncome;
+        if (transaction.kind === "expense" || transaction.kind === "reimbursement") return showExpenses;
+        return showTransfers;
+      })
+      .filter((transaction) => {
+        const live = isLiveTransaction(transaction);
+        if (live && !showVerified) return false;
+        if (!live && !showUnverified) return false;
+        return true;
+      })
+      .filter((transaction) => {
+        if (!categoryNeedle) return true;
+        const label = transactionName(transaction, locale).toLowerCase();
+        const category = fbCategoryForName(label);
+        return label.includes(categoryNeedle) || (category?.id ?? "").includes(categoryNeedle) || (locale === "ar" ? category?.ar : category?.en)?.toLowerCase().includes(categoryNeedle);
+      })
+      .filter((transaction) => {
+        if (!notesNeedle) return true;
+        return `${transaction.description_ar ?? ""} ${transaction.description_en ?? ""}`.toLowerCase().includes(notesNeedle);
+      });
     return sortTransactionsNewest(filtered);
-  }, [data.transactions, locale, query, monthKey]);
+  }, [categoryQ, data.transactions, fromDate, locale, monthKey, notesQ, showExpenses, showIncome, showTransfers, showUnverified, showVerified, toDate]);
   const currency = data.spaces[0]?.currency ?? "OMR";
   const monthNet = rows.filter(isLiveTransaction).reduce((sum, row) => {
     const signed = ["income", "contribution"].includes(row.kind) ? row.amount_minor : -Math.abs(row.amount_minor);
     return sum + signed;
   }, 0);
+  const allSelected = rows.length > 0 && rows.every((row) => selected[row.id]);
+  const toggleAll = () => {
+    if (allSelected) {
+      setSelected({});
+      return;
+    }
+    setSelected(Object.fromEntries(rows.map((row) => [row.id, true])));
+  };
   const voidTxn = async (transaction: Transaction) => {
     if (!window.confirm(locale === "ar" ? "إلغاء هذه العملية؟ تبقى في السجل بحالة ملغاة ويُعكس أثرها على الرصيد." : "Void this transaction? It stays in the ledger as voided and its balance effect is reversed.")) return;
     setWorking(true);
@@ -4632,57 +4695,100 @@ function TransactionsView({ data, locale, onChanged }: { data: DashboardData; lo
       setWorking(false);
     }
   };
-  return <div className="dashboard-stack fast-txns fb-ledger">
-    <article className="fb-card fb-ledger-card">
-      <div className="fb-ledger-month">
-        <button type="button" onClick={() => setMonthOffset((value) => value - 1)} aria-label={locale === "ar" ? "الشهر السابق" : "Previous month"}>‹</button>
-        <strong>{monthLabel}</strong>
-        <button type="button" onClick={() => setMonthOffset((value) => value + 1)} aria-label={locale === "ar" ? "الشهر التالي" : "Next month"}>›</button>
-      </div>
-      <label className="fb-ledger-search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={locale === "ar" ? "بحث" : "Search"} /></label>
-      <div className="fb-ledger-total">
-        <span>{locale === "ar" ? `معاملات: ${rows.length}` : `Transactions: ${rows.length}`}</span>
-        <b className={monthNet < 0 ? "amount-negative" : "amount-positive"}>{locale === "ar" ? "المجموع:" : "Total:"} {formatMoney(monthNet, currency, locale)}</b>
-      </div>
-      <div className="fb-ledger-list">
-        {rows.map((transaction) => {
-          const space = data.spaces.find((item) => item.id === transaction.space_id);
-          const positive = ["income", "contribution"].includes(transaction.kind);
-          const amount = positive ? transaction.amount_minor : -Math.abs(transaction.amount_minor);
-          return (
-            <div key={transaction.id} className={`fb-txn is-${transaction.kind}${isLiveTransaction(transaction) ? "" : " is-inactive"}`}>
-              <span className="fb-txn-band" />
-              {(() => {
-                const category = fbCategoryForName(transactionName(transaction, locale));
-                const Icon = category?.icon ?? ReceiptText;
-                return <i className="fb-cat-icon" style={{ background: category?.color ?? "#9e9e9e" }}><Icon size={16} /></i>;
-              })()}
-              <div className="fb-txn-main">
-                <div className="fb-txn-line">
+  return (
+    <div className="fb-txns-page">
+      <article className="fb-card fb-ledger-card fb-txns-list">
+        <div className="fb-ledger-head">
+          <label className="fb-txn-check">
+            <input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label={locale === "ar" ? "تحديد الكل" : "Select all"} />
+          </label>
+          <div className="fb-ledger-month">
+            <button type="button" onClick={() => setMonthOffset((value) => value - 1)} aria-label={locale === "ar" ? "الشهر السابق" : "Previous month"}>‹</button>
+            <strong>{monthLabel}</strong>
+            <button type="button" onClick={() => setMonthOffset((value) => value + 1)} aria-label={locale === "ar" ? "الشهر التالي" : "Next month"}>›</button>
+          </div>
+          <b className={`fb-ledger-net ${monthNet < 0 ? "amount-negative" : "amount-positive"}`}>{formatMoney(monthNet, currency, locale)}</b>
+          <button type="button" className="fb-filter-toggle" onClick={() => setFilterOpen((value) => !value)} aria-label={locale === "ar" ? "تصفية" : "Filter"}>
+            <Search size={18} />
+          </button>
+        </div>
+        <div className="fb-ledger-list">
+          {rows.map((transaction) => {
+            const space = data.spaces.find((item) => item.id === transaction.space_id);
+            const positive = ["income", "contribution"].includes(transaction.kind);
+            const amount = positive ? transaction.amount_minor : -Math.abs(transaction.amount_minor);
+            const category = fbCategoryForName(transactionName(transaction, locale));
+            const Icon = category?.icon ?? ReceiptText;
+            return (
+              <div key={transaction.id} className={`fb-txn is-${transaction.kind}${isLiveTransaction(transaction) ? "" : " is-inactive"}`}>
+                <span className="fb-txn-band" />
+                <label className="fb-txn-check">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(selected[transaction.id])}
+                    onChange={() => setSelected((current) => ({ ...current, [transaction.id]: !current[transaction.id] }))}
+                    aria-label={locale === "ar" ? "تحديد" : "Select"}
+                  />
+                </label>
+                <i className="fb-cat-icon" style={{ background: category?.color ?? "#9e9e9e" }}><Icon size={16} /></i>
+                <div className="fb-txn-copy">
                   <strong>{transactionName(transaction, locale)}</strong>
-                  <b className={positive ? "amount-positive" : "amount-negative"}>{formatMoney(amount, space?.currency ?? currency, locale)}</b>
-                </div>
-                <div className="fb-txn-line">
                   <small>{space ? nameOf(space, locale) : "—"}</small>
-                  <small>{new Date(transaction.occurred_at).toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB")}</small>
                 </div>
+                <div className="fb-txn-value">
+                  <b className={positive ? "amount-positive" : ""}>{formatMoney(amount, space?.currency ?? currency, locale)}</b>
+                  <small>{fbTxnDate(transaction.occurred_at)}</small>
+                </div>
+                <button type="button" className="fb-ledger-more" aria-label={locale === "ar" ? "خيارات" : "More"} onClick={() => setMenuId((current) => current === transaction.id ? null : transaction.id)}><MoreVertical size={18} /></button>
+                {menuId === transaction.id ? (
+                  <div className="fb-ledger-menu">
+                    <button type="button" onClick={() => { setEditing(transaction); setMenuId(null); }}>{locale === "ar" ? "تعديل" : "Edit"}</button>
+                    {isLiveTransaction(transaction) ? <button type="button" onClick={() => { setMenuId(null); if (!working) void voidTxn(transaction); }}>{locale === "ar" ? "حذف" : "Delete"}</button> : null}
+                    {!isLiveTransaction(transaction) ? <button type="button" onClick={() => { setMenuId(null); if (!working) void restoreTxn(transaction); }}>{locale === "ar" ? "استعادة" : "Restore"}</button> : null}
+                  </div>
+                ) : null}
               </div>
-              <button type="button" className="fb-ledger-more" aria-label={locale === "ar" ? "خيارات" : "More"} onClick={() => setMenuId((current) => current === transaction.id ? null : transaction.id)}><MoreVertical size={18} /></button>
-              {menuId === transaction.id ? (
-                <div className="fb-ledger-menu">
-                  <button type="button" onClick={() => { setEditing(transaction); setMenuId(null); }}>{locale === "ar" ? "تعديل" : "Edit"}</button>
-                  {isLiveTransaction(transaction) ? <button type="button" onClick={() => { setMenuId(null); if (!working) void voidTxn(transaction); }}>{locale === "ar" ? "حذف" : "Delete"}</button> : null}
-                  {!isLiveTransaction(transaction) ? <button type="button" onClick={() => { setMenuId(null); if (!working) void restoreTxn(transaction); }}>{locale === "ar" ? "استعادة" : "Restore"}</button> : null}
-                </div>
-              ) : null}
-            </div>
-          );
-        })}
-        {!rows.length && <Empty locale={locale} />}
-      </div>
-    </article>
-    {editing && <EditTransactionModal data={data} locale={locale} transaction={editing} onClose={() => setEditing(null)} onSaved={(next) => { onChanged(next); setEditing(null); }} />}
-  </div>;
+            );
+          })}
+          {!rows.length ? <Empty locale={locale} /> : null}
+        </div>
+      </article>
+      {filterOpen ? (
+        <aside className="fb-card fb-txns-filter">
+          <h3>{locale === "ar" ? "تصفية" : "Filter"}</h3>
+          <label className="fb-filter-field">
+            <span>{locale === "ar" ? "الفئة" : "Category"}</span>
+            <input value={categoryQ} onChange={(event) => setCategoryQ(event.target.value)} />
+          </label>
+          <div className="fb-filter-dates">
+            <label className="fb-filter-field">
+              <span>{locale === "ar" ? "من" : "From"}</span>
+              <input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} />
+            </label>
+            <label className="fb-filter-field">
+              <span>{locale === "ar" ? "إلى" : "To"}</span>
+              <input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} />
+            </label>
+          </div>
+          <label className="fb-filter-field">
+            <span>{locale === "ar" ? "ملاحظات" : "Notes"}</span>
+            <input value={notesQ} onChange={(event) => setNotesQ(event.target.value)} />
+          </label>
+          <div className="fb-filter-group">
+            <label><input type="checkbox" checked={showVerified} onChange={(event) => setShowVerified(event.target.checked)} />{locale === "ar" ? "تم التحقق" : "Cleared"}</label>
+            <label><input type="checkbox" checked={showUnverified} onChange={(event) => setShowUnverified(event.target.checked)} />{locale === "ar" ? "لم يتم التحقق" : "Uncleared"}</label>
+          </div>
+          <div className="fb-filter-group">
+            <label><input type="checkbox" checked={showExpenses} onChange={(event) => setShowExpenses(event.target.checked)} />{locale === "ar" ? "مصاريف" : "Expenses"}</label>
+            <label><input type="checkbox" checked={showIncome} onChange={(event) => setShowIncome(event.target.checked)} />{locale === "ar" ? "إيرادات" : "Income"}</label>
+            <label><input type="checkbox" checked={showTransfers} onChange={(event) => setShowTransfers(event.target.checked)} />{locale === "ar" ? "تحويل بين الحسابات" : "Transfers"}</label>
+          </div>
+          <button type="button" className="text-link fb-filter-cancel" onClick={clearFilters}>{locale === "ar" ? "إلغاء" : "Clear"}</button>
+        </aside>
+      ) : null}
+      {editing ? <EditTransactionModal data={data} locale={locale} transaction={editing} onClose={() => setEditing(null)} onSaved={(next) => { onChanged(next); setEditing(null); }} /> : null}
+    </div>
+  );
 }
 
 function compressAvatar(file: File) {
