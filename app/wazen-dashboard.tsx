@@ -1812,6 +1812,7 @@ export function WazenDashboard() {
   const [withdrawMemberId, setWithdrawMemberId] = useState("");
   const [editingExpenseId, setEditingExpenseId] = useState("");
   const [txnInitialKind, setTxnInitialKind] = useState<"expense" | "income" | "contribution" | "reimbursement" | undefined>(undefined);
+  const [budgetHint, setBudgetHint] = useState<{ name: string; remainMinor: number; currency: string; categoryId?: string } | null>(null);
   const [toast, setToast] = useState("");
   const [upgradeNotice, setUpgradeNotice] = useState<{ title: string; text: string } | null>(null);
   const [dismissedAlerts, setDismissedAlerts] = useState<Record<string, string>>({});
@@ -2428,6 +2429,11 @@ export function WazenDashboard() {
             <BudgetsView
               data={scopedDashboard}
               locale={locale}
+              onAddExpense={(hint) => {
+                setBudgetHint(hint);
+                setTxnInitialKind("expense");
+                setModal("transaction");
+              }}
               onChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث الميزانية" : "Budget updated"); }}
             />
           )}
@@ -2501,11 +2507,19 @@ export function WazenDashboard() {
       </main>
 
       {modal === "transaction" && (
-        <TransactionModal data={data} locale={locale} preferredSpaceId={preferredTxnSpaceId} initialKind={txnInitialKind} onClose={() => { setModal(null); setTxnInitialKind(undefined); }} onSaved={(next, options) => {
+        <TransactionModal
+          data={data}
+          locale={locale}
+          preferredSpaceId={preferredTxnSpaceId}
+          initialKind={txnInitialKind}
+          budgetHint={budgetHint}
+          onClose={() => { setModal(null); setTxnInitialKind(undefined); setBudgetHint(null); }}
+          onSaved={(next, options) => {
           acceptWrite(next, options);
           if (!options?.keepOpen) {
           setModal(null);
             setTxnInitialKind(undefined);
+            setBudgetHint(null);
           }
           flash(locale === "ar" ? "تم تسجيل العملية وتحديث بيانات العضو" : "Transaction saved and member ledger updated");
         }} />
@@ -2528,7 +2542,7 @@ export function WazenDashboard() {
             className="fab-expense"
             title={locale === "ar" ? "مصروف" : "Expense"}
             aria-label={locale === "ar" ? "مصروف" : "Expense"}
-            onClick={() => { setTxnInitialKind("expense"); setModal("transaction"); }}
+            onClick={() => { setBudgetHint(null); setTxnInitialKind("expense"); setModal("transaction"); }}
           >−</button>
         </div>
       ) : null}
@@ -2882,6 +2896,52 @@ function BalanceSpark({ points }: { points: number[] }) {
   return (
     <svg className="fb-spark" viewBox={`0 0 ${width} ${height}`} aria-hidden>
       <path d={d} fill="none" stroke="#1e88e5" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function BudgetLimitChart({ points, limit, labels, currency, locale }: {
+  points: number[];
+  limit: number;
+  labels: string[];
+  currency: string;
+  locale: Locale;
+}) {
+  const width = 560;
+  const height = 200;
+  const padL = 52;
+  const padR = 12;
+  const padT = 16;
+  const padB = 28;
+  const series = points.length >= 2 ? points : [0, points[0] ?? 0];
+  const max = Math.max(limit, ...series, 1);
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+  const yOf = (value: number) => padT + plotH - (value / max) * plotH;
+  const xOf = (index: number) => padL + (index / Math.max(1, series.length - 1)) * plotW;
+  const line = series.map((value, index) => `${index === 0 ? "M" : "L"}${xOf(index).toFixed(1)},${yOf(value).toFixed(1)}`).join(" ");
+  const area = `${line} L${xOf(series.length - 1).toFixed(1)},${(padT + plotH).toFixed(1)} L${xOf(0).toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => Math.round(max * ratio));
+  const limitY = yOf(limit);
+  return (
+    <svg className="fb-budget-limit-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={locale === "ar" ? "مخطط الميزانية" : "Budget chart"}>
+      {ticks.map((tick) => (
+        <g key={tick}>
+          <line x1={padL} x2={width - padR} y1={yOf(tick)} y2={yOf(tick)} stroke="#eeeeee" strokeWidth="1" />
+          <text x={padL - 6} y={yOf(tick) + 4} textAnchor="end" fontSize="10" fill="#9e9e9e">{formatMoney(tick, currency, locale)}</text>
+        </g>
+      ))}
+      <line x1={padL} x2={width - padR} y1={limitY} y2={limitY} stroke="#e53935" strokeWidth="2" />
+      <path d={area} fill="rgba(229,57,53,.12)" />
+      <path d={line} fill="none" stroke="#e53935" strokeWidth="2" strokeDasharray="5 4" strokeLinejoin="round" strokeLinecap="round" />
+      {series.map((value, index) => (
+        <circle key={`p-${index}`} cx={xOf(index)} cy={yOf(value)} r="3.5" fill="#e53935" />
+      ))}
+      {labels.map((label, index) => (
+        index % Math.max(1, Math.ceil(labels.length / 6)) === 0 || index === labels.length - 1 ? (
+          <text key={`l-${index}`} x={xOf(index)} y={height - 8} textAnchor="middle" fontSize="10" fill="#9e9e9e">{label}</text>
+        ) : null
+      ))}
     </svg>
   );
 }
@@ -5122,9 +5182,15 @@ function isWeeklyBudget(rule: NonNullable<DashboardData["personalRules"]>[number
   return /week|أسبوع/i.test(`${rule.schedule ?? ""} ${rule.category ?? ""}`);
 }
 
-function BudgetsView({ data, locale, onChanged }: { data: DashboardData; locale: Locale; onChanged: WritePatch }) {
+function BudgetsView({ data, locale, onAddExpense, onChanged }: {
+  data: DashboardData;
+  locale: Locale;
+  onAddExpense: (hint: { name: string; remainMinor: number; currency: string; categoryId?: string }) => void;
+  onChanged: WritePatch;
+}) {
   const [weekOffset, setWeekOffset] = useState(0);
   const [monthOffset, setMonthOffset] = useState(0);
+  const [detailOffset, setDetailOffset] = useState(0);
   const [creating, setCreating] = useState<"week" | "month" | null>(null);
   const [editing, setEditing] = useState<NonNullable<DashboardData["personalRules"]>[number] | null>(null);
   const [detail, setDetail] = useState<{ rule: NonNullable<DashboardData["personalRules"]>[number]; period: "week" | "month" } | null>(null);
@@ -5195,8 +5261,18 @@ function BudgetsView({ data, locale, onChanged }: { data: DashboardData; locale:
   };
 
   if (detail) {
-    const from = detail.period === "week" ? weekStart : monthStart;
-    const to = detail.period === "week" ? weekEnd : monthEnd;
+    const from = (() => {
+      if (detail.period === "week") {
+        const start = new Date(now);
+        start.setDate(now.getDate() - ((now.getDay() + 6) % 7) + (weekOffset + detailOffset) * 7);
+        start.setHours(0, 0, 0, 0);
+        return start;
+      }
+      return new Date(now.getFullYear(), now.getMonth() + monthOffset + detailOffset, 1);
+    })();
+    const to = detail.period === "week"
+      ? new Date(from.getFullYear(), from.getMonth(), from.getDate() + 6)
+      : new Date(from.getFullYear(), from.getMonth() + 1, 0);
     const limit = detail.period === "week" ? detail.rule.amount_minor : (detail.rule.amount_minor || detail.rule.total_minor || 0);
     const rows = sortTransactionsNewest(
       data.transactions.filter((row) => {
@@ -5206,40 +5282,60 @@ function BudgetsView({ data, locale, onChanged }: { data: DashboardData; locale:
         return at >= from && at <= to && label.includes(detail.rule.name);
       })
     );
+    const future = (data.personalOccurrences ?? [])
+      .filter((row) => row.status !== "skipped" && row.rule_id === detail.rule.id)
+      .filter((row) => {
+        const day = new Date(row.due_at);
+        return day >= from && day <= to;
+      })
+      .reduce((sum, row) => sum + Math.abs(row.expected_minor), 0);
     const spent = rows.reduce((sum, row) => sum + Math.abs(row.amount_minor), 0);
+    const remain = Math.max(0, limit - spent);
     const days = Math.max(1, Math.round((to.getTime() - from.getTime()) / 86400000) + 1);
     let running = 0;
-    const spark = Array.from({ length: days }, (_, index) => {
+    const spark: number[] = [];
+    const labels: string[] = [];
+    for (let index = 0; index < days; index += 1) {
       const day = new Date(from);
       day.setDate(from.getDate() + index);
-      const key = day.toISOString().slice(0, 10);
+      const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
       running += rows.filter((row) => String(row.occurred_at).slice(0, 10) === key).reduce((sum, row) => sum + Math.abs(row.amount_minor), 0);
-      return running;
-    });
+      spark.push(running);
+      labels.push(day.toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB", { day: "numeric", month: "short" }));
+    }
     const category = fbCategoryForName(detail.rule.name);
     const Icon = category?.icon ?? PiggyBank;
+    const totalPlusFuture = spent + future;
     return (
       <div className="fb-txns-page">
         <article className="fb-card fb-ledger-card fb-txns-list">
-          <div className="fb-ledger-head">
-            <button type="button" className="fb-ledger-more" onClick={() => setDetail(null)}>‹</button>
-            <div className="fb-budget-detail-title">
-              <i className="fb-cat-icon" style={{ background: category?.color ?? "#7e57c2" }}><Icon size={16} /></i>
-              <strong>{detail.rule.name}</strong>
-              <small>{fbTxnDate(from.toISOString())} — {fbTxnDate(to.toISOString())}</small>
+          <div className="fb-ledger-head fb-budget-detail-head">
+            <button type="button" className="fb-ledger-more" onClick={() => { setDetail(null); setDetailOffset(0); }}>‹</button>
+            <div className="fb-ledger-month">
+              <button type="button" onClick={() => setDetailOffset((n) => n - 1)}>‹</button>
+              <div className="fb-budget-detail-title">
+                <i className="fb-cat-icon" style={{ background: category?.color ?? "#7e57c2" }}><Icon size={16} /></i>
+                <strong>{detail.rule.name}</strong>
+                <small>{fbTxnDate(from.toISOString())} — {fbTxnDate(to.toISOString())}</small>
+              </div>
+              <button type="button" onClick={() => setDetailOffset((n) => n + 1)}>›</button>
             </div>
-            <span />
+            <button
+              type="button"
+              className="primary-button compact"
+              onClick={() => onAddExpense({ name: detail.rule.name, remainMinor: remain, currency, categoryId: category?.id })}
+            >
+              <Plus size={14} />
+            </button>
           </div>
           <div className="fb-budget-chart">
-            <BalanceSpark points={spark.length > 1 ? spark : [0, spent]} />
-            <div className="fb-budget-chart-meta">
-              <span>{locale === "ar" ? "الحد" : "Limit"}: {formatMoney(limit, currency, locale)}</span>
-              <span>{locale === "ar" ? "المصروف" : "Spent"}: {formatMoney(spent, currency, locale)}</span>
-            </div>
+            <BudgetLimitChart points={spark} limit={Math.max(limit, 1)} labels={labels} currency={currency} locale={locale} />
           </div>
-          <div className="fb-ledger-total">
-            <span>{locale === "ar" ? `معاملات: ${rows.length}` : `Transactions: ${rows.length}`}</span>
-            <b className="amount-negative">{formatMoney(-spent, currency, locale)}</b>
+          <div className="fb-budget-detail-summary">
+            <div className="fb-summary-row"><span>{locale === "ar" ? "المجموع" : "Total"}</span><b>{formatMoney(0, currency, locale)}</b></div>
+            <div className="fb-summary-row"><span>{locale === "ar" ? "المجموع + المستقبل" : "Total + future"}</span><b className="amount-negative">{formatMoney(-totalPlusFuture, currency, locale)}</b></div>
+            <div className="fb-summary-row"><span>{locale === "ar" ? "معاملات" : "Transactions"}</span><b>{rows.length}{future > 0 ? ` (+1)` : ""}</b></div>
+            <div className="fb-summary-row"><span>{locale === "ar" ? "المبلغ المتبقي" : "Remaining"}</span><b>{formatMoney(remain, currency, locale)}</b></div>
           </div>
           <FbLedgerRows rows={rows} data={data} locale={locale} onChanged={onChanged} />
         </article>
@@ -6882,7 +6978,15 @@ function TemplatesView({ locale, onUse }: { locale: Locale; onUse: (kind: "incom
   );
 }
 
-function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose, onSaved }: { data: DashboardData; locale: Locale; preferredSpaceId?: string; initialKind?: "expense" | "income" | "contribution" | "reimbursement"; onClose: () => void; onSaved: WritePatch }) {
+function TransactionModal({ data, locale, preferredSpaceId, initialKind, budgetHint, onClose, onSaved }: {
+  data: DashboardData;
+  locale: Locale;
+  preferredSpaceId?: string;
+  initialKind?: "expense" | "income" | "contribution" | "reimbursement";
+  budgetHint?: { name: string; remainMinor: number; currency: string; categoryId?: string } | null;
+  onClose: () => void;
+  onSaved: WritePatch;
+}) {
   const t = copy[locale];
   const initialSpace = preferredSpaceId && data.spaces.some((space) => space.id === preferredSpaceId)
     ? preferredSpaceId
@@ -6895,7 +6999,9 @@ function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
   const [notes, setNotes] = useState("");
-  const [lines, setLines] = useState<Array<{ id: string; categoryId: string; amount: string }>>([{ id: "line-1", categoryId: "", amount: "" }]);
+  const [lines, setLines] = useState<Array<{ id: string; categoryId: string; amount: string }>>([
+    { id: "line-1", categoryId: budgetHint?.categoryId ?? "", amount: "" },
+  ]);
   const [occurredTime, setOccurredTime] = useState(() => new Date().toTimeString().slice(0, 5));
   const [pickerFor, setPickerFor] = useState<string | null>(null);
   const [scheduled, setScheduled] = useState(false);
@@ -7208,6 +7314,13 @@ function TransactionModal({ data, locale, preferredSpaceId, initialKind, onClose
         })}
         <button type="button" className={`fb-line-add is-${categoryKind}`} onClick={() => applyLines([...lines, { id: crypto.randomUUID(), categoryId: "", amount: "" }])}>+</button>
         <div className="fb-split-total"><span>{locale === "ar" ? "المجموع:" : "Total:"}</span><b>{formatMoney(Math.round(Number(amount || 0) * 1000), space?.currency ?? "OMR", locale)}</b></div>
+        {budgetHint && kind === "expense" ? (
+          <p className="fb-budget-remain-note">
+            {locale === "ar"
+              ? `المبلغ المتبقي من الميزانية: ${formatMoney(budgetHint.remainMinor, budgetHint.currency, locale)} (${budgetHint.name})`
+              : `Budget remaining: ${formatMoney(budgetHint.remainMinor, budgetHint.currency, locale)} (${budgetHint.name})`}
+          </p>
+        ) : null}
       </div>
       <div>
         <span className="fb-field-label">{locale === "ar" ? "الحساب" : "Account"}</span>
