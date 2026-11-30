@@ -7,7 +7,7 @@
 | **الفرع** | `main` |
 | **المستودع** | https://github.com/ainoamn/WAZEN |
 | **آخر عمل** | 29 نوفمبر 2026 — حسابات أولاً: كل محفظة/جمعية حساب معزول + تصفية الكل/حساب |
-| **buildId حي** | `a54dbd86c6fca080d151665f63cbc68eaafab473` |
+| **buildId حي** | `f76a5c34ff662310ee8c4194c17ca175a9b3b05c` |
 | **الإنتاج** | https://wazen.bhd-om.com |
 | **تفاصيل 4 أكتوبر (سياسة الجلسة)** | [HANDOFF-2026-10-04-SESSION-POLICY.md](./HANDOFF-2026-10-04-SESSION-POLICY.md) |
 | **تفاصيل 11 سبتمبر** | [HANDOFF-2026-09-11.md](./HANDOFF-2026-09-11.md) |
@@ -124,7 +124,7 @@ npm install
 | غلاف Material (#2196f3 / sidenav 300px / canvas #f1f1f1) + قائمة بشريط لوني + مودال إضافة سريعة (فئة/قيمة/حساب/تاريخ + حفظ←+) | ✅ على `main` ومنشور (`afa9a9a`) |
 | حسابات أولاً: كل space = حساب معزول؛ نظرة عامة برصيد/صرف؛ تصفية الكل/حساب؛ دفتر حساب خفيف بدل SpaceDetail كمسار افتراضي | ✅ على `main` ومنشور (`877fc48`) |
 
-**الإنتاج:** https://wazen.bhd-om.com — `buildId` الحي: `a54dbd86c6fca080d151665f63cbc68eaafab473` (تفاصيل الميزانية مخطط حدّ + متبقٍ، 30 نوفمبر 2026).
+**الإنتاج:** https://wazen.bhd-om.com — `buildId` الحي: `f76a5c34ff662310ee8c4194c17ca175a9b3b05c` (صفحة الديون قائمة + تصفية مثل FastBudget، 30 نوفمبر 2026).
 
 Vercel كان يرفض `8aaedce` لأن Hobby لا يسمح بـ cron كل 5 دقائق. `426551d` يُشغّل `/api/jobs/tick` مرة يومياً في 02:00 و03:00 و06:00 و14:00 UTC. CI `verify` ما زال يفشل على lint قديم؛ Vercel لا ينتظره.
 
