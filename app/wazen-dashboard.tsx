@@ -7857,7 +7857,9 @@ function CategoriesView({ locale }: { locale: Locale }) {
   const [open, setOpen] = useState<string>("food");
   const [menuId, setMenuId] = useState<string | null>(null);
   const [custom, setCustom] = useState<CustomCategory[]>(() => (typeof window === "undefined" ? [] : readCustomCats()));
-  const [creating, setCreating] = useState<"main" | "sub" | null>(null);
+  const [formLevel, setFormLevel] = useState<"main" | "sub">("main");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
   const [name, setName] = useState("");
   const [parentId, setParentId] = useState("");
   const [iconId, setIconId] = useState("cart");
@@ -7870,70 +7872,122 @@ function CategoriesView({ locale }: { locale: Locale }) {
   };
 
   const builtinGroups = tab === "expense" ? EXPENSE_GROUPS : INCOME_GROUPS;
-  const customMains = custom.filter((row) => row.kind === tab && row.level === "main");
+  const builtinGroupIds = new Set(builtinGroups.map((group) => group.id));
+  const builtinCatIds = new Set(FB_CATEGORIES.filter((item) => item.kind === tab).map((item) => item.id));
+
+  const resolveIcon = (iconKey: string, fallback: typeof Landmark) => catIconById(iconKey)?.icon ?? fallback;
+
   const groups = [
     ...builtinGroups.map((group) => {
-      const Icon = group.icon;
+      const override = custom.find((row) => row.id === group.id);
+      const Icon = override ? resolveIcon(override.iconId, group.icon) : group.icon;
       const builtinKids = FB_CATEGORIES.filter((item) => group.ids.includes(item.id));
-      const customKids = custom.filter((row) => row.kind === tab && row.level === "sub" && row.parentId === group.id);
+      const customKids = custom.filter((row) => row.kind === tab && row.level === "sub" && row.parentId === group.id && !builtinCatIds.has(row.id));
       return {
         id: group.id,
-        label: locale === "ar" ? group.ar : group.en,
-        color: group.color,
+        label: override?.name ?? (locale === "ar" ? group.ar : group.en),
+        color: override?.color ?? group.color,
         Icon,
         kids: [
-          ...builtinKids.map((item) => ({ id: item.id, label: locale === "ar" ? item.ar : item.en, color: item.color, Icon: item.icon, custom: false })),
-          ...customKids.map((row) => {
-            const pick = catIconById(row.iconId);
-            return { id: row.id, label: row.name, color: row.color, Icon: pick.icon, custom: true };
+          ...builtinKids.map((item) => {
+            const kidOverride = custom.find((row) => row.id === item.id);
+            if (kidOverride) {
+              return { id: item.id, label: kidOverride.name, color: kidOverride.color, Icon: resolveIcon(kidOverride.iconId, item.icon), editable: true, parentId: group.id, level: "sub" as const };
+            }
+            return { id: item.id, label: locale === "ar" ? item.ar : item.en, color: item.color, Icon: item.icon, editable: true, parentId: group.id, level: "sub" as const };
           }),
+          ...customKids.map((row) => ({
+            id: row.id,
+            label: row.name,
+            color: row.color,
+            Icon: resolveIcon(row.iconId, ReceiptText),
+            editable: true,
+            parentId: group.id,
+            level: "sub" as const,
+          })),
         ],
-        custom: false,
+        isCustomOnly: false,
       };
     }),
-    ...customMains.map((row) => {
-      const pick = catIconById(row.iconId);
-      const kids = custom.filter((item) => item.kind === tab && item.level === "sub" && item.parentId === row.id).map((item) => {
-        const child = catIconById(item.iconId);
-        return { id: item.id, label: item.name, color: item.color, Icon: child.icon, custom: true };
-      });
-      return { id: row.id, label: row.name, color: row.color, Icon: pick.icon, kids, custom: true };
-    }),
+    ...custom
+      .filter((row) => row.kind === tab && row.level === "main" && !builtinGroupIds.has(row.id))
+      .map((row) => {
+        const Icon = resolveIcon(row.iconId, Landmark);
+        const kids = custom.filter((item) => item.kind === tab && item.level === "sub" && item.parentId === row.id).map((item) => ({
+          id: item.id,
+          label: item.name,
+          color: item.color,
+          Icon: resolveIcon(item.iconId, ReceiptText),
+          editable: true,
+          parentId: row.id,
+          level: "sub" as const,
+        }));
+        return { id: row.id, label: row.name, color: row.color, Icon, kids, isCustomOnly: true };
+      }),
   ];
 
   const parentChoices = groups.map((group) => ({ id: group.id, label: group.label }));
 
-  const resetForm = () => {
+  const closeForm = () => {
+    setFormOpen(false);
+    setEditingId(null);
+    setPickingIcon(false);
     setName("");
     setParentId(groups[0]?.id ?? "");
     setIconId(tab === "income" ? "banknote" : "cart");
     setColor(tab === "income" ? "#2e7d32" : "#fb8c00");
-    setPickingIcon(false);
+    setFormLevel("main");
   };
 
-  const openCreate = (level: "main" | "sub") => {
-    resetForm();
-    setCreating(level);
-    if (level === "sub") setParentId(open || groups[0]?.id || "");
+  const openCreate = (level: "main" | "sub", forcedParent?: string) => {
+    setEditingId(null);
+    setFormLevel(level);
+    setName("");
+    setParentId(forcedParent || open || groups[0]?.id || "");
+    setIconId(tab === "income" ? "banknote" : "cart");
+    setColor(tab === "income" ? "#2e7d32" : "#fb8c00");
+    setPickingIcon(false);
+    setMenuId(null);
+    setFormOpen(true);
+  };
+
+  const openEdit = (target: { id: string; label: string; color: string; level: "main" | "sub"; parentId?: string; icon?: typeof Landmark }) => {
+    const existing = custom.find((row) => row.id === target.id);
+    const matchedPick = CAT_ICON_PICKS.find((pick) => pick.icon === (existing ? catIconById(existing.iconId).icon : target.icon))
+      ?? CAT_ICON_PICKS.find((pick) => pick.color === (existing?.color ?? target.color))
+      ?? CAT_ICON_PICKS[0]!;
+    setEditingId(target.id);
+    setFormLevel(target.level);
+    setName(existing?.name ?? target.label);
+    setParentId(existing?.parentId || target.parentId || "");
+    setIconId(existing?.iconId ?? matchedPick.id);
+    setColor(existing?.color ?? target.color ?? matchedPick.color);
+    setPickingIcon(false);
+    setMenuId(null);
+    setFormOpen(true);
   };
 
   const saveCategory = () => {
-    if (!name.trim() || !creating) return;
+    if (!name.trim()) return;
     const pick = catIconById(iconId);
     const row: CustomCategory = {
-      id: crypto.randomUUID(),
+      id: editingId ?? crypto.randomUUID(),
       kind: tab,
-      level: creating,
-      parentId: creating === "sub" ? parentId : "",
+      level: formLevel,
+      parentId: formLevel === "sub" ? parentId : "",
       name: name.trim(),
       color: color || pick.color,
       iconId,
     };
-    persist([row, ...custom]);
-    if (creating === "main") setOpen(row.id);
+    const next = editingId
+      ? custom.some((item) => item.id === editingId)
+        ? custom.map((item) => item.id === editingId ? row : item)
+        : [row, ...custom]
+      : [row, ...custom];
+    persist(next);
+    if (formLevel === "main") setOpen(row.id);
     else setOpen(row.parentId);
-    setCreating(null);
-    resetForm();
+    closeForm();
   };
 
   const removeCustom = (id: string) => {
@@ -7942,13 +7996,23 @@ function CategoriesView({ locale }: { locale: Locale }) {
   };
 
   const SelectedIcon = catIconById(iconId).icon;
+  const formTitle = editingId
+    ? (locale === "ar" ? "تعديل التصنيف" : "Edit category")
+    : formLevel === "main"
+      ? (locale === "ar" ? "تصنيف رئيسي جديد" : "New main category")
+      : (locale === "ar" ? "تصنيف فرعي جديد" : "New subcategory");
 
   return (
     <div className="fb-categories-page">
       <article className="fb-card fb-categories-card">
-        <div className="fb-tabs">
-          <button type="button" className={tab === "income" ? "active" : ""} onClick={() => { setTab("income"); setOpen("fin"); setMenuId(null); }}>{locale === "ar" ? "إيرادات" : "Income"}</button>
-          <button type="button" className={tab === "expense" ? "active" : ""} onClick={() => { setTab("expense"); setOpen("food"); setMenuId(null); }}>{locale === "ar" ? "مصاريف" : "Expenses"}</button>
+        <div className="fb-cat-toolbar">
+          <div className="fb-tabs">
+            <button type="button" className={tab === "income" ? "active" : ""} onClick={() => { setTab("income"); setOpen("fin"); setMenuId(null); closeForm(); }}>{locale === "ar" ? "إيرادات" : "Income"}</button>
+            <button type="button" className={tab === "expense" ? "active" : ""} onClick={() => { setTab("expense"); setOpen("food"); setMenuId(null); closeForm(); }}>{locale === "ar" ? "مصاريف" : "Expenses"}</button>
+          </div>
+          <button type="button" className={`primary-button${tab === "income" ? "" : " is-expense-cat"}`} onClick={() => openCreate("main")}>
+            <Plus size={16} />{locale === "ar" ? "تصنيف جديد" : "New category"}
+          </button>
         </div>
         <div className="fb-cat-tree">
           {groups.map((group) => {
@@ -7967,8 +8031,10 @@ function CategoriesView({ locale }: { locale: Locale }) {
                   </div>
                   {menuId === group.id ? (
                     <div className="fb-ledger-menu">
-                      <button type="button" onClick={() => { setMenuId(null); openCreate("sub"); setParentId(group.id); }}>{locale === "ar" ? "تصنيف فرعي" : "Add subcategory"}</button>
-                      {group.custom ? <button type="button" onClick={() => removeCustom(group.id)}>{locale === "ar" ? "حذف" : "Delete"}</button> : null}
+                      <button type="button" onClick={() => openEdit({ id: group.id, label: group.label, color: group.color, level: "main", icon: group.Icon })}>{locale === "ar" ? "تعديل" : "Edit"}</button>
+                      <button type="button" onClick={() => openCreate("sub", group.id)}>{locale === "ar" ? "تصنيف فرعي" : "Add subcategory"}</button>
+                      {group.isCustomOnly ? <button type="button" onClick={() => removeCustom(group.id)}>{locale === "ar" ? "حذف" : "Delete"}</button> : null}
+                      {!group.isCustomOnly && custom.some((row) => row.id === group.id) ? <button type="button" onClick={() => removeCustom(group.id)}>{locale === "ar" ? "استعادة الافتراضي" : "Reset default"}</button> : null}
                     </div>
                   ) : null}
                 </div>
@@ -7980,11 +8046,24 @@ function CategoriesView({ locale }: { locale: Locale }) {
                         <div key={kid.id} className="fb-cat-sub">
                           <i className="fb-cat-icon" style={{ background: kid.color }}><KidIcon size={14} /></i>
                           <strong>{kid.label}</strong>
-                          {kid.custom ? (
-                            <button type="button" className="item-mini" onClick={() => removeCustom(kid.id)} aria-label={locale === "ar" ? "حذف" : "Delete"}><Trash2 size={14} /></button>
-                          ) : (
-                            <button type="button" className="item-mini" aria-hidden><MoreVertical size={14} /></button>
-                          )}
+                          <button
+                            type="button"
+                            className="item-mini"
+                            aria-label={locale === "ar" ? "المزيد" : "More"}
+                            onClick={() => setMenuId((current) => current === kid.id ? null : kid.id)}
+                          >
+                            <MoreVertical size={14} />
+                          </button>
+                          {menuId === kid.id ? (
+                            <div className="fb-ledger-menu">
+                              <button type="button" onClick={() => openEdit({ id: kid.id, label: kid.label, color: kid.color, level: "sub", parentId: kid.parentId, icon: kid.Icon })}>{locale === "ar" ? "تعديل" : "Edit"}</button>
+                              {!builtinCatIds.has(kid.id) ? (
+                                <button type="button" onClick={() => removeCustom(kid.id)}>{locale === "ar" ? "حذف" : "Delete"}</button>
+                              ) : custom.some((row) => row.id === kid.id) ? (
+                                <button type="button" onClick={() => removeCustom(kid.id)}>{locale === "ar" ? "استعادة الافتراضي" : "Reset default"}</button>
+                              ) : null}
+                            </div>
+                          ) : null}
                         </div>
                       );
                     })}
@@ -8001,18 +8080,20 @@ function CategoriesView({ locale }: { locale: Locale }) {
         <Plus size={22} />
       </button>
 
-      {creating ? (
-        <Modal title={creating === "main" ? (locale === "ar" ? "تصنيف رئيسي جديد" : "New main category") : (locale === "ar" ? "تصنيف فرعي جديد" : "New subcategory")} onClose={() => { setCreating(null); setPickingIcon(false); }}>
-          <div className="fb-tabs">
-            <button type="button" className={creating === "main" ? "active" : ""} onClick={() => setCreating("main")}>{locale === "ar" ? "تصنيف رئيسي جديد" : "Main"}</button>
-            <button type="button" className={creating === "sub" ? "active" : ""} onClick={() => setCreating("sub")}>{locale === "ar" ? "تصنيف فرعي جديد" : "Subcategory"}</button>
-          </div>
+      {formOpen ? (
+        <Modal title={formTitle} onClose={closeForm}>
+          {!editingId ? (
+            <div className="fb-tabs">
+              <button type="button" className={formLevel === "main" ? "active" : ""} onClick={() => setFormLevel("main")}>{locale === "ar" ? "تصنيف رئيسي جديد" : "Main"}</button>
+              <button type="button" className={formLevel === "sub" ? "active" : ""} onClick={() => setFormLevel("sub")}>{locale === "ar" ? "تصنيف فرعي جديد" : "Subcategory"}</button>
+            </div>
+          ) : null}
           <form
             className={`modal-form add-txn-modal${tab === "income" ? " is-income" : " is-expense"}`}
             onSubmit={(event) => { event.preventDefault(); saveCategory(); }}
           >
             <label><span>{locale === "ar" ? "الاسم" : "Name"}</span><input required value={name} onChange={(event) => setName(event.target.value)} /></label>
-            {creating === "sub" ? (
+            {formLevel === "sub" ? (
               <label>
                 <span>{locale === "ar" ? "التصنيف الرئيسي" : "Main category"}</span>
                 <select value={parentId} onChange={(event) => setParentId(event.target.value)}>
@@ -8028,7 +8109,7 @@ function CategoriesView({ locale }: { locale: Locale }) {
               </button>
             </div>
             <div className="fb-add-actions">
-              <button type="button" className="text-link" onClick={() => { setCreating(null); setPickingIcon(false); }}>{locale === "ar" ? "إلغاء" : "Cancel"}</button>
+              <button type="button" className="text-link" onClick={closeForm}>{locale === "ar" ? "إلغاء" : "Cancel"}</button>
               <button type="submit" className="primary-button">{locale === "ar" ? "حفظ" : "Save"}</button>
             </div>
           </form>
