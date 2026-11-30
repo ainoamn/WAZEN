@@ -3714,6 +3714,26 @@ details.fb-card summary { cursor: pointer; font-weight: 700; }
   min-height: 36px;
   padding: 0 4px;
 }
+.fb-accounts-page { display: grid; gap: 12px; }
+.fb-accounts-total { position: relative; padding: 12px 16px; }
+.fb-total-toggle {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  text-align: start;
+  padding: 4px 0;
+}
+.fb-total-toggle span { font-size: 15px; font-weight: 600; }
+.fb-total-toggle b { font-size: clamp(1.4rem, 3.5vw, 2rem); font-weight: 700; direction: ltr; unicode-bidi: plaintext; }
+.fb-total-toggle svg { color: #9e9e9e; transition: transform .15s ease; }
+.fb-total-toggle svg.is-open { transform: rotate(180deg); }
+.fb-accounts-add { position: absolute; inset-inline-end: 16px; top: 12px; }
 .fb-accounts-total .fb-total-balance {
   display: block;
   font-size: clamp(1.6rem, 4vw, 2.2rem);
@@ -3724,9 +3744,21 @@ details.fb-card summary { cursor: pointer; font-weight: 700; }
 }
 .fb-account-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 12px;
 }
+.fb-account-details {
+  display: grid;
+  gap: 4px;
+  padding: 0 16px 10px;
+  color: #757575;
+  font-size: 12px;
+  text-align: center;
+}
+.fb-account-tools { position: relative; display: flex; align-items: center; gap: 2px; }
+.fb-account-tools .item-mini { border: 0; background: transparent; color: #9e9e9e; cursor: pointer; padding: 6px; }
+.fb-account-menu-pop { inset-inline-end: 0; top: 28px; }
+.fb-check-row { display: flex; align-items: center; gap: 8px; }
 .fb-account-card {
   display: flex;
   flex-direction: column;
@@ -3775,7 +3807,9 @@ details.fb-card summary { cursor: pointer; font-weight: 700; }
 .fb-account-meta em { font-style: normal; font-weight: 700; }
 .fb-account-card-footer {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
   padding: 0 16px 14px;
 }
 .fb-default-toggle {

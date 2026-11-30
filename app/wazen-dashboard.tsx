@@ -19,7 +19,6 @@ import { HouseholdFamilyPanel } from "../components/household/household-family";
 import { WalletForecastPanel } from "../components/forecast/wallet-forecast";
 import { projectCashflow } from "../lib/wallet-forecast";
 import {
-  FbAccountsPage,
   FbBudgetsPage,
   FbCalendarPage,
   FbChartsPage,
@@ -90,6 +89,7 @@ import {
   Clock3,
   CreditCard,
   Download,
+  Eye,
   FileSpreadsheet,
   Printer,
   Trash2,
@@ -2407,13 +2407,15 @@ export function WazenDashboard() {
             />
           )}
           {activeView === "accounts" && (
-            <FbAccountsPage
+            <AccountsView
               data={mainData ?? data}
               locale={locale}
-              onAddWallet={openNewWallet}
-              onOpenSpace={(space) => openAccount(space.id)}
               defaultSpaceId={accountScope !== "all" ? accountScope : undefined}
+              onAddWallet={openNewWallet}
+              onOpenAccount={openAccount}
               onSetDefault={(spaceId) => persistAccountScope(spaceId)}
+              onEditAccount={(spaceId) => { setAccountScope(spaceId); setModal("editWallet"); }}
+              onChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم التحويل بين الحسابات" : "Transfer saved"); }}
             />
           )}
           {activeView === "ccards" && <FbCreditCardsPage data={scopedDashboard} locale={locale} />}
@@ -3145,31 +3147,30 @@ function AccountLedger({ space, data, locale, onBack, onAdd, onTxnChanged, advan
     );
   }
 
+  const monthNet = income - spend;
+  const endOfMonth = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 0);
   return (
-    <div className="dashboard-stack account-ledger">
-      <div className="account-ledger-toolbar">
-        <button type="button" className="secondary-button" onClick={onBack}>{locale === "ar" ? "← الحسابات" : "← Accounts"}</button>
-        <button type="button" className="primary-button" onClick={onAdd}><Plus size={16} />{locale === "ar" ? "عملية" : "Add"}</button>
-      </div>
-      <article className="fb-card fb-accounts-total">
-        <h3>{nameOf(space, locale)}</h3>
-        <b className={`fb-total-balance${space.balance_minor < 0 ? " amount-negative" : " amount-positive"}`}>{formatMoney(space.balance_minor, space.currency, locale)}</b>
-        <div className="fb-account-meta" style={{ marginTop: 10 }}>
-          <span>{locale === "ar" ? "دخل" : "In"} <em className="amount-positive">{formatMoney(income, space.currency, locale)}</em></span>
-          <span>{locale === "ar" ? "صرف" : "Out"} <em className="amount-negative">{formatMoney(spend, space.currency, locale)}</em></span>
+    <div className="fb-txns-page account-ledger">
+      <article className="fb-card fb-ledger-card fb-txns-list">
+        <div className="fb-ledger-head">
+          <button type="button" className="fb-ledger-more" onClick={onBack} aria-label={locale === "ar" ? "رجوع" : "Back"}>‹</button>
+          <div className="fb-ledger-month">
+            <button type="button" onClick={() => setMonthOffset((n) => n - 1)} aria-label="prev">‹</button>
+            <strong>{nameOf(space, locale)} · {monthLabel}</strong>
+            <button type="button" onClick={() => setMonthOffset((n) => n + 1)} aria-label="next">›</button>
+          </div>
+          <button type="button" className="primary-button compact" onClick={onAdd}><Plus size={14} /></button>
         </div>
-      </article>
-      <article className="fb-card">
-        <div className="fb-card-head">
-          <button type="button" className="icon-button" onClick={() => setMonthOffset((n) => n - 1)} aria-label="prev">‹</button>
-          <h3>{monthLabel}</h3>
-          <button type="button" className="icon-button" onClick={() => setMonthOffset((n) => n + 1)} aria-label="next">›</button>
+        <div className="fb-ledger-total">
+          <span>{locale === "ar" ? `معاملات: ${rows.length}` : `Transactions: ${rows.length}`}</span>
+          <span>{locale === "ar" ? "رصيد" : "Balance"} ({fbTxnDate(endOfMonth.toISOString())}): <b className={space.balance_minor < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(space.balance_minor, space.currency, locale)}</b></span>
+          <span>{locale === "ar" ? "المدة" : "Period"}: <b className={monthNet < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(monthNet, space.currency, locale)}</b></span>
         </div>
         <FbLedgerRows rows={rows} data={data} locale={locale} onChanged={onTxnChanged} />
+        <button type="button" className="advanced-toggle" onClick={() => setShowAdvanced(true)}>
+          {locale === "ar" ? "المزيد عن هذا الحساب" : "More about this account"}
+        </button>
       </article>
-      <button type="button" className="advanced-toggle" onClick={() => setShowAdvanced(true)}>
-        {locale === "ar" ? "المزيد عن هذا الحساب (أعضاء، أدوار، أدوات متقدمة)" : "More about this account (members, roles, advanced)"}
-      </button>
     </div>
   );
 }
@@ -5081,6 +5082,225 @@ function SubscriptionsView({ data, locale, onAdd, onChanged }: {
         ) : null}
       </article>
     </div>
+  );
+}
+
+function AccountsView({ data, locale, defaultSpaceId, onAddWallet, onOpenAccount, onSetDefault, onEditAccount, onChanged }: {
+  data: DashboardData;
+  locale: Locale;
+  defaultSpaceId?: string;
+  onAddWallet: () => void;
+  onOpenAccount: (spaceId: string) => void;
+  onSetDefault: (spaceId: string | "all") => void;
+  onEditAccount: (spaceId: string) => void;
+  onChanged: WritePatch;
+}) {
+  const [openTotal, setOpenTotal] = useState(true);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const [transferFrom, setTransferFrom] = useState<string | null>(null);
+  const spaces = data.spaces.filter((space) => (space.status ?? "active") !== "archived");
+  const total = spaces.reduce((sum, space) => sum + space.balance_minor, 0);
+  const currency = spaces[0]?.currency ?? "OMR";
+
+  return (
+    <div className="fb-accounts-page">
+      <article className="fb-card fb-accounts-total">
+        <button type="button" className="fb-total-toggle" onClick={() => setOpenTotal((value) => !value)}>
+          <span>{locale === "ar" ? "المجموع" : "Total"}</span>
+          <b className={total < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(total, currency, locale)}</b>
+          <ChevronDown size={18} className={openTotal ? "is-open" : ""} />
+        </button>
+        <button type="button" className="secondary-button compact fb-accounts-add" onClick={onAddWallet}><Plus size={14} />{locale === "ar" ? "حساب" : "Account"}</button>
+      </article>
+      {openTotal ? (
+        <div className="fb-account-cards">
+          {spaces.map((space) => {
+            const isDefault = defaultSpaceId === space.id;
+            const open = expandedId === space.id;
+            return (
+              <article key={space.id} className={`fb-account-card is-static${isDefault ? " is-default" : ""}`}>
+                <button type="button" className="fb-account-card-main" onClick={() => setExpandedId(open ? null : space.id)}>
+                  <div className="fb-txn-line">
+                    <strong>{nameOf(space, locale)}</strong>
+                    <b className={space.balance_minor < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(space.balance_minor, space.currency, locale)}</b>
+                  </div>
+                </button>
+                {open ? (
+                  <div className="fb-account-details">
+                    <div>{locale === "ar" ? "تاريخ الإنشاء" : "Created"}: {fbTxnDate(space.created_at)}</div>
+                    <div>{locale === "ar" ? "العملة" : "Currency"}: {space.currency}</div>
+                    <div>{locale === "ar" ? "الرصيد الحالي" : "Current amount"}: {formatMoney(space.balance_minor, space.currency, locale)}</div>
+                  </div>
+                ) : null}
+                <footer className="fb-account-card-footer">
+                  <label className="fb-default-toggle">
+                    <input type="checkbox" checked={isDefault} onChange={() => onSetDefault(isDefault ? "all" : space.id)} />
+                    <span>{locale === "ar" ? "الافتراضي" : "Default"}</span>
+                  </label>
+                  <div className="fb-account-tools">
+                    <button type="button" className="item-mini" aria-label={locale === "ar" ? "تحويل" : "Transfer"} onClick={() => setTransferFrom(space.id)}><ArrowLeftRight size={16} /></button>
+                    <button type="button" className="item-mini" aria-label={locale === "ar" ? "عرض" : "View"} onClick={() => onOpenAccount(space.id)}><Eye size={16} /></button>
+                    <button type="button" className="item-mini" aria-label={locale === "ar" ? "المزيد" : "More"} onClick={() => setMenuId((current) => current === space.id ? null : space.id)}><MoreVertical size={16} /></button>
+                    {menuId === space.id ? (
+                      <div className="fb-ledger-menu fb-account-menu-pop">
+                        <button type="button" onClick={() => { setMenuId(null); onEditAccount(space.id); }}>{locale === "ar" ? "تعديل الحساب" : "Edit account"}</button>
+                        <button type="button" onClick={() => { setMenuId(null); onOpenAccount(space.id); }}>{locale === "ar" ? "دفتر الحساب" : "Ledger"}</button>
+                      </div>
+                    ) : null}
+                  </div>
+                </footer>
+              </article>
+            );
+          })}
+          {!spaces.length ? (
+            <div className="empty-state">
+              <WalletCards size={22} />
+              <span>{locale === "ar" ? "لا حسابات بعد." : "No accounts yet."}</span>
+              <button type="button" className="primary-button" onClick={onAddWallet}><Plus size={16} />{locale === "ar" ? "حساب جديد" : "New account"}</button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {transferFrom ? (
+        <AccountTransferModal
+          data={data}
+          locale={locale}
+          fromSpaceId={transferFrom}
+          onClose={() => setTransferFrom(null)}
+          onSaved={(next) => { onChanged(next, { sync: "force" }); setTransferFrom(null); }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function AccountTransferModal({ data, locale, fromSpaceId, onClose, onSaved }: {
+  data: DashboardData;
+  locale: Locale;
+  fromSpaceId: string;
+  onClose: () => void;
+  onSaved: (next: Partial<DashboardData>) => void;
+}) {
+  const spaces = data.spaces.filter((space) => (space.status ?? "active") !== "archived");
+  const fromSpace = spaces.find((space) => space.id === fromSpaceId) ?? spaces[0];
+  const [toSpaceId, setToSpaceId] = useState(() => spaces.find((space) => space.id !== fromSpaceId)?.id ?? "");
+  const [amount, setAmount] = useState("");
+  const [notes, setNotes] = useState("");
+  const [occurredOn, setOccurredOn] = useState(todayDateInput());
+  const [occurredTime, setOccurredTime] = useState(() => new Date().toTimeString().slice(0, 5));
+  const [cleared, setCleared] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const toSpace = spaces.find((space) => space.id === toSpaceId);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!fromSpace || !toSpace || fromSpace.id === toSpace.id) {
+      setError(locale === "ar" ? "اختر حسابين مختلفين." : "Pick two different accounts.");
+      return;
+    }
+    if (fromSpace.currency !== toSpace.currency) {
+      setError(locale === "ar" ? "الحسابان يجب أن بنفس العملة." : "Accounts must share the same currency.");
+      return;
+    }
+    const value = Number(amount);
+    if (!(value > 0)) {
+      setError(locale === "ar" ? "أدخل مبلغاً صالحاً." : "Enter a valid amount.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const occurredAt = dateInputToOccurredAt(`${occurredOn}T${occurredTime || "12:00"}`);
+      const note = notes.trim();
+      const outDesc = locale === "ar"
+        ? `تحويل إلى ${nameOf(toSpace, locale)}${note ? ` · ${note}` : ""}`
+        : `Transfer to ${nameOf(toSpace, locale)}${note ? ` · ${note}` : ""}`;
+      const inDesc = locale === "ar"
+        ? `تحويل من ${nameOf(fromSpace, locale)}${note ? ` · ${note}` : ""}`
+        : `Transfer from ${nameOf(fromSpace, locale)}${note ? ` · ${note}` : ""}`;
+      const outResponse = await apiFetch("/api/dashboard", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "addTransaction",
+          idempotencyKey: crypto.randomUUID(),
+          spaceId: fromSpace.id,
+          kind: "expense",
+          allocation: "general",
+          description: outDesc,
+          amount: value.toFixed(3),
+          occurredAt,
+        }),
+      });
+      const outResult = await outResponse.json() as Partial<DashboardData> & { error?: string };
+      if (!outResponse.ok) throw new Error(dashboardError(outResult.error ?? "TRANSFER_FAILED", locale));
+      const inResponse = await apiFetch("/api/dashboard", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "addTransaction",
+          idempotencyKey: crypto.randomUUID(),
+          spaceId: toSpace.id,
+          kind: "income",
+          allocation: "general",
+          description: inDesc,
+          amount: value.toFixed(3),
+          occurredAt,
+        }),
+      });
+      const inResult = await inResponse.json() as Partial<DashboardData> & { error?: string };
+      if (!inResponse.ok) throw new Error(dashboardError(inResult.error ?? "TRANSFER_FAILED", locale));
+      void cleared;
+      onSaved({ ...outResult, ...inResult });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "TRANSFER_FAILED");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal title={locale === "ar" ? "تحويل بين الحسابات" : "Transfer between accounts"} onClose={onClose}>
+      <form className="modal-form add-txn-modal" onSubmit={(event) => void submit(event)}>
+        <label>
+          <span>{locale === "ar" ? "تحويل" : "Amount"}</span>
+          <input inputMode="decimal" required value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.000" />
+        </label>
+        <label>
+          <span>{locale === "ar" ? `من ${nameOf(fromSpace!, locale)} إلى` : `From ${nameOf(fromSpace!, "en")} to`}</span>
+          <select value={toSpaceId} onChange={(event) => setToSpaceId(event.target.value)} required>
+            {spaces.filter((space) => space.id !== fromSpace?.id).map((space) => (
+              <option key={space.id} value={space.id}>{nameOf(space, locale)} · {formatMoney(space.balance_minor, space.currency, locale)}</option>
+            ))}
+          </select>
+        </label>
+        <div className="fb-when">
+          <label>
+            <span>{locale === "ar" ? "التاريخ" : "Date"}</span>
+            <input type="date" value={occurredOn} onChange={(event) => setOccurredOn(event.target.value)} required />
+          </label>
+          <label>
+            <span>{locale === "ar" ? "الوقت" : "Time"}</span>
+            <input type="time" value={occurredTime} onChange={(event) => setOccurredTime(event.target.value)} />
+          </label>
+        </div>
+        <label>
+          <span>{locale === "ar" ? "ملاحظات" : "Notes"}</span>
+          <textarea value={notes} onChange={(event) => setNotes(event.target.value)} placeholder={locale === "ar" ? "اختياري" : "Optional"} rows={3} />
+        </label>
+        <label className="fb-check-row">
+          <input type="checkbox" checked={cleared} onChange={(event) => setCleared(event.target.checked)} />
+          <span>{locale === "ar" ? "تم التحقق" : "Cleared"}</span>
+        </label>
+        {error ? <p className="form-error">{error}</p> : null}
+        <div className="fb-add-actions">
+          <button type="button" className="text-link" onClick={onClose}>{locale === "ar" ? "إلغاء" : "Cancel"}</button>
+          <button type="submit" className="primary-button" disabled={saving}>{saving ? (locale === "ar" ? "جارٍ الحفظ…" : "Saving…") : (locale === "ar" ? "حفظ" : "Save")}</button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
