@@ -22,7 +22,6 @@ import {
   FbCalendarPage,
   FbChartsPage,
   FbFinanceAlerts,
-  FbGoalsPage,
   FbImportExportPage,
   FbNetWorthPage,
   FbOptionsPage,
@@ -2450,10 +2449,11 @@ export function WazenDashboard() {
             />
           )}
           {activeView === "goals" && (
-            <FbGoalsPage
+            <GoalsView
               data={scopedDashboard}
               locale={locale}
-              onOpenSpace={(space) => openAccount(space.id)}
+              onOpenSpace={(spaceId) => openAccount(spaceId)}
+              onChanged={(next, options) => { acceptWrite(next, options); flash(locale === "ar" ? "تم تحديث الهدف" : "Goal updated"); }}
             />
           )}
           {activeView === "calendar" && <FbCalendarPage data={scopedDashboard} locale={locale} />}
@@ -5033,6 +5033,336 @@ function ScheduledView({ data, locale }: { data: DashboardData; locale: Locale }
         </aside>
       ) : null}
     </div>
+  );
+}
+
+type SavedGoal = {
+  id: string;
+  name: string;
+  targetMinor: number;
+  savedMinor: number;
+  spaceId: string;
+  mode: "manual" | "auto";
+  deadline: string;
+  notes: string;
+  categoryId?: string;
+};
+
+const GOALS_KEY = "wazen-saved-goals";
+
+function readSavedGoals(): SavedGoal[] {
+  try {
+    const raw = window.localStorage.getItem(GOALS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as SavedGoal[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedGoals(rows: SavedGoal[]) {
+  try { window.localStorage.setItem(GOALS_KEY, JSON.stringify(rows)); } catch { /* ignore */ }
+}
+
+function monthsLeftUntil(deadline: string) {
+  const end = new Date(deadline);
+  if (Number.isNaN(end.getTime())) return 1;
+  const now = new Date();
+  return Math.max(1, (end.getFullYear() - now.getFullYear()) * 12 + (end.getMonth() - now.getMonth()));
+}
+
+function GoalsView({ data, locale, onOpenSpace, onChanged }: {
+  data: DashboardData;
+  locale: Locale;
+  onOpenSpace: (spaceId: string) => void;
+  onChanged: WritePatch;
+}) {
+  const [goals, setGoals] = useState<SavedGoal[]>(() => (typeof window === "undefined" ? [] : readSavedGoals()));
+  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<SavedGoal | null>(null);
+  const [funding, setFunding] = useState<SavedGoal | null>(null);
+  const currency = data.spaces[0]?.currency ?? "OMR";
+  const scale = currencyScale(currency);
+
+  const persist = (next: SavedGoal[]) => {
+    setGoals(next);
+    writeSavedGoals(next);
+  };
+
+  const spaceGoals = data.spaces
+    .filter((space) => Number(space.goal_minor) > 0 && (space.status ?? "active") !== "archived")
+    .map((space) => {
+      const saved = Math.max(0, space.balance_minor);
+      const target = Math.max(1, space.goal_minor);
+      const progress = Math.min(100, Math.round((saved / target) * 100));
+      const remain = Math.max(0, target - saved);
+      return {
+        id: `space:${space.id}`,
+        source: "space" as const,
+        name: nameOf(space, locale),
+        accountLabel: nameOf(space, locale),
+        spaceId: space.id,
+        saved,
+        target,
+        progress,
+        remain,
+        monthly: Math.ceil(remain / 12),
+        deadline: "",
+        categoryId: space.type === "trip" ? "travel" : undefined,
+        raw: null as SavedGoal | null,
+      };
+    });
+
+  const savedCards = goals.map((goal) => {
+    const space = data.spaces.find((item) => item.id === goal.spaceId);
+    const saved = goal.mode === "auto" && space ? Math.max(goal.savedMinor, Math.max(0, space.balance_minor)) : goal.savedMinor;
+    const target = Math.max(1, goal.targetMinor);
+    const progress = Math.min(100, Math.round((saved / target) * 100));
+    const remain = Math.max(0, target - saved);
+    const months = monthsLeftUntil(goal.deadline);
+    return {
+      id: goal.id,
+      source: "saved" as const,
+      name: goal.name,
+      accountLabel: space ? nameOf(space, locale) : (locale === "ar" ? "جميع الحسابات" : "All accounts"),
+      spaceId: goal.spaceId,
+      saved,
+      target,
+      progress,
+      remain,
+      monthly: Math.ceil(remain / months),
+      deadline: goal.deadline,
+      categoryId: goal.categoryId,
+      raw: goal,
+    };
+  });
+
+  const cards = [...savedCards, ...spaceGoals];
+  const totalRemain = cards.reduce((sum, row) => sum + row.remain, 0);
+
+  return (
+    <div className="fb-goals-page">
+      <div className="fb-goals-toolbar">
+        <button type="button" className="primary-button" onClick={() => setCreating(true)}><Plus size={16} />{locale === "ar" ? "هدف جديد" : "New goal"}</button>
+      </div>
+      <div className="fb-goals-grid">
+        {cards.map((card) => {
+          const category = fbCategoryForName(card.name) || FB_CATEGORIES.find((item) => item.id === card.categoryId);
+          const Icon = category?.icon ?? Target;
+          return (
+            <article key={card.id} className="fb-goal-square">
+              <div className="fb-goal-body">
+                <div>
+                  <div className="fb-budget-name">
+                    <i className="fb-cat-icon" style={{ background: category?.color ?? "#00897b" }}><Icon size={14} /></i>
+                    <strong>{card.name}</strong>
+                  </div>
+                  <small>{card.accountLabel}</small>
+                  <small>{locale === "ar" ? "المبلغ المراد الوصول إليه" : "Target"}</small>
+                  <b>{formatMoney(card.target, currency, locale)}</b>
+                  {card.deadline ? (
+                    <>
+                      <small>{locale === "ar" ? "الموعد النهائي" : "Deadline"}</small>
+                      <b>{fbTxnDate(card.deadline)}</b>
+                    </>
+                  ) : null}
+                  {card.progress >= 100 ? (
+                    <b className="amount-positive">{locale === "ar" ? "تم تحقيق الهدف!" : "Goal reached!"}</b>
+                  ) : (
+                    <>
+                      <small>{locale === "ar" ? "الادخار كل شهر" : "Save each month"}</small>
+                      <b>{formatMoney(card.monthly, currency, locale)}</b>
+                      <small>{locale === "ar" ? "المبلغ المتبقي" : "Remaining"}</small>
+                      <b>{formatMoney(card.remain, currency, locale)}</b>
+                    </>
+                  )}
+                </div>
+                <div className="fb-goal-donut" aria-hidden>
+                  <svg width="100" height="100" viewBox="0 0 36 36">
+                    <path stroke="#E0E0E0" strokeWidth="3.2" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+                    <path stroke="#4CAF50" strokeWidth="3.2" strokeLinecap="round" fill="none" strokeDasharray={`${card.progress}, 100`} d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+                  </svg>
+                  <span>{card.progress}%</span>
+                  <b className="amount-positive">{formatMoney(card.saved, currency, locale)}</b>
+                  {card.progress < 100 ? <em>{formatMoney(card.target, currency, locale)}</em> : null}
+                </div>
+              </div>
+              <div className="fb-goal-tools">
+                {card.source === "saved" && card.raw ? (
+                  <>
+                    <button type="button" onClick={() => setFunding(card.raw)} aria-label={locale === "ar" ? "إضافة مبلغ" : "Add amount"}><Plus size={15} /></button>
+                    <button type="button" onClick={() => setEditing(card.raw)} aria-label={locale === "ar" ? "تعديل" : "Edit"}><Pencil size={15} /></button>
+                    <button type="button" onClick={() => persist(goals.filter((item) => item.id !== card.id))} aria-label={locale === "ar" ? "حذف" : "Delete"}><Trash2 size={15} /></button>
+                  </>
+                ) : (
+                  <button type="button" onClick={() => onOpenSpace(card.spaceId)} aria-label={locale === "ar" ? "فتح" : "Open"}><Eye size={15} /></button>
+                )}
+              </div>
+            </article>
+          );
+        })}
+      </div>
+      {!cards.length ? (
+        <div className="empty-state">
+          <Target size={22} />
+          <span>{locale === "ar" ? "لا أهداف بعد." : "No goals yet."}</span>
+          <button type="button" className="primary-button" onClick={() => setCreating(true)}><Plus size={16} />{locale === "ar" ? "هدف جديد" : "New goal"}</button>
+        </div>
+      ) : (
+        <div className="fb-card fb-goals-total">
+          <b>{locale === "ar" ? "المبلغ المتبقي (المجموع):" : "Remaining (total):"} {formatMoney(totalRemain, currency, locale)}</b>
+        </div>
+      )}
+      {(creating || editing) ? (
+        <GoalEditModal
+          data={data}
+          locale={locale}
+          existing={editing}
+          onClose={() => { setCreating(false); setEditing(null); }}
+          onSaved={(row) => {
+            persist(editing ? goals.map((item) => item.id === row.id ? row : item) : [row, ...goals]);
+            setCreating(false);
+            setEditing(null);
+          }}
+        />
+      ) : null}
+      {funding ? (
+        <GoalFundModal
+          locale={locale}
+          goal={funding}
+          currency={currency}
+          onClose={() => setFunding(null)}
+          onSaved={(addedMajor) => {
+            const added = Math.round(addedMajor * scale);
+            persist(goals.map((item) => item.id === funding.id ? { ...item, savedMinor: item.savedMinor + added } : item));
+            if (funding.spaceId && addedMajor > 0) {
+              void apiFetch("/api/dashboard", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                  action: "addTransaction",
+                  idempotencyKey: crypto.randomUUID(),
+                  spaceId: funding.spaceId,
+                  kind: "income",
+                  allocation: "general",
+                  description: locale === "ar" ? `ادخار للهدف: ${funding.name}` : `Goal savings: ${funding.name}`,
+                  amount: addedMajor.toFixed(3),
+                  occurredAt: dateInputToOccurredAt(todayDateInput()),
+                }),
+              }).then(async (response) => {
+                const result = await response.json() as Partial<DashboardData>;
+                if (response.ok) onChanged(result, { sync: "force" });
+              }).catch(() => undefined);
+            }
+            setFunding(null);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function GoalEditModal({ data, locale, existing, onClose, onSaved }: {
+  data: DashboardData;
+  locale: Locale;
+  existing: SavedGoal | null;
+  onClose: () => void;
+  onSaved: (row: SavedGoal) => void;
+}) {
+  const spaces = data.spaces.filter((space) => (space.status ?? "active") !== "archived");
+  const currency = spaces[0]?.currency ?? "OMR";
+  const scale = currencyScale(currency);
+  const [name, setName] = useState(existing?.name ?? "");
+  const [target, setTarget] = useState(existing ? String(currencyMajor(existing.targetMinor, currency)) : "");
+  const [mode, setMode] = useState<"manual" | "auto">(existing?.mode ?? "manual");
+  const [spaceId, setSpaceId] = useState(existing?.spaceId ?? spaces[0]?.id ?? "");
+  const [deadline, setDeadline] = useState(existing?.deadline ?? `${new Date().getFullYear() + 1}-12-31`);
+  const [notes, setNotes] = useState(existing?.notes ?? "");
+  const [categoryId, setCategoryId] = useState(existing?.categoryId ?? "travel");
+
+  return (
+    <Modal title={existing ? (locale === "ar" ? "تعديل الهدف" : "Edit goal") : (locale === "ar" ? "هدف جديد" : "New goal")} onClose={onClose}>
+      <form
+        className="modal-form add-txn-modal is-income"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const targetMinor = Math.round(Number(target) * scale);
+          if (!(targetMinor > 0) || !name.trim()) return;
+          onSaved({
+            id: existing?.id ?? crypto.randomUUID(),
+            name: name.trim(),
+            targetMinor,
+            savedMinor: existing?.savedMinor ?? 0,
+            spaceId,
+            mode,
+            deadline,
+            notes: notes.trim(),
+            categoryId,
+          });
+        }}
+      >
+        <label><span>{locale === "ar" ? "الاسم" : "Name"}</span><input required value={name} onChange={(event) => setName(event.target.value)} /></label>
+        <label>
+          <span>{locale === "ar" ? "الفئة" : "Category"}</span>
+          <select value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
+            {FB_CATEGORIES.filter((item) => item.kind === "expense").map((item) => (
+              <option key={item.id} value={item.id}>{locale === "ar" ? item.ar : item.en}</option>
+            ))}
+          </select>
+        </label>
+        <div className="fb-filter-group">
+          <label><input type="radio" checked={mode === "manual"} onChange={() => setMode("manual")} />{locale === "ar" ? "يدوي" : "Manual"}</label>
+          <label><input type="radio" checked={mode === "auto"} onChange={() => setMode("auto")} />{locale === "ar" ? "تلقائي" : "Automatic"}</label>
+        </div>
+        <p className="modal-note">{mode === "manual"
+          ? (locale === "ar" ? "أضف أموالاً إلى هدفك يدوياً." : "Add money to your goal manually.")
+          : (locale === "ar" ? "يُحتسب رصيد الحساب المرتبط ضمن التقدم." : "Linked account balance counts toward progress.")}</p>
+        <label><span>{locale === "ar" ? "المبلغ المراد الوصول إليه" : "Target amount"}</span><input inputMode="decimal" required value={target} onChange={(event) => setTarget(event.target.value)} /></label>
+        <label>
+          <span>{locale === "ar" ? "الحساب" : "Account"}</span>
+          <select value={spaceId} onChange={(event) => setSpaceId(event.target.value)}>
+            {spaces.map((space) => <option key={space.id} value={space.id}>{nameOf(space, locale)}</option>)}
+          </select>
+        </label>
+        <label><span>{locale === "ar" ? "الموعد النهائي" : "Deadline"}</span><input type="date" value={deadline} onChange={(event) => setDeadline(event.target.value)} /></label>
+        <label><span>{locale === "ar" ? "ملاحظات (اختياري)" : "Notes (optional)"}</span><textarea rows={3} value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
+        <div className="fb-add-actions">
+          <button type="button" className="text-link" onClick={onClose}>{locale === "ar" ? "إلغاء" : "Cancel"}</button>
+          <button type="submit" className="primary-button">{locale === "ar" ? "حفظ" : "Save"}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function GoalFundModal({ locale, goal, currency, onClose, onSaved }: {
+  locale: Locale;
+  goal: SavedGoal;
+  currency: string;
+  onClose: () => void;
+  onSaved: (addedMajor: number) => void;
+}) {
+  const [amount, setAmount] = useState("");
+  return (
+    <Modal title={goal.name} onClose={onClose}>
+      <form
+        className="modal-form add-txn-modal is-income"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const value = Number(amount);
+          if (!(value > 0)) return;
+          onSaved(value);
+        }}
+      >
+        <p className="modal-note">{locale === "ar" ? `المبلغ المدخر: ${formatMoney(goal.savedMinor, currency, locale)}` : `Saved: ${formatMoney(goal.savedMinor, currency, locale)}`}</p>
+        <label><span>{locale === "ar" ? "إضافة مبلغ" : "Add amount"}</span><input inputMode="decimal" required value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
+        <div className="fb-add-actions">
+          <button type="button" className="text-link" onClick={onClose}>{locale === "ar" ? "رجوع" : "Back"}</button>
+          <button type="submit" className="primary-button">{locale === "ar" ? "حسناً" : "OK"}</button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
