@@ -7,6 +7,7 @@ import { BhdPrivacyGateProduct } from "../components/bhd/BhdPrivacyGateProduct";
 import { IDENTITY_SCRIPT_URL } from "../lib/bhd/runtime";
 import AppProviders from "./providers";
 import "./globals.css";
+import "./wazen-ds.css";
 import "./commercial.css";
 
 /** Arabic UI: IBM Plex Sans Arabic. Latin/EN: Inter. */

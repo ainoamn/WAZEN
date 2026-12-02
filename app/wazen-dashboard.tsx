@@ -15,6 +15,8 @@ import type { RosterSort } from "../lib/member-roster-export";
 import { PersonalRulesSetup, PersonalWalletPanel, confirmResetWalletData } from "../components/personal/personal-wallet";
 import { DateField } from "../components/ui/date-field";
 import { FoldWrap } from "../components/ui/collapsible-panel";
+import { WzEmpty } from "../components/ui";
+import { AppShell, AccountScopeBar, ShellFab, ShellTopbar } from "../components/shell";
 import { HouseholdFamilyPanel } from "../components/household/household-family";
 import { WalletForecastPanel } from "../components/forecast/wallet-forecast";
 import { projectCashflow } from "../lib/wallet-forecast";
@@ -101,7 +103,6 @@ import {
   LogOut,
   Mail,
   Menu,
-  Moon,
   MoreVertical,
   Plane,
   Plus,
@@ -114,7 +115,6 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
-  Sun,
   Target,
   TrendingDown,
   TrendingUp,
@@ -2211,50 +2211,52 @@ export function WazenDashboard() {
   const fabCanAdd = Boolean(preferredTxnSpaceId && data.spaces.some((space) => space.id === preferredTxnSpaceId && canActorTxnAction(data, space, "add")))
     || data.spaces.some((space) => canActorTxnAction(data, space, "add"));
 
+  const topbarEyebrow = activeView === "account" && ledgerSpace
+    ? (typeLabels[locale][ledgerSpace.type as keyof typeof typeLabels.ar] ?? ledgerSpace.type)
+    : accountScope !== "all" && liveSpaces.find((space) => space.id === accountScope)
+      ? nameOf(liveSpaces.find((space) => space.id === accountScope)!, locale)
+      : `${t.greeting}، ${data.user.displayName.split(" ")[0]}`;
+  const topbarTitle = activeView === "account" && ledgerSpace ? nameOf(ledgerSpace, locale) : t[activeView];
+
   return (
-    <div className="app-shell fast-shell">
+    <AppShell>
       <Sidebar locale={locale} active={activeView} open={sidebarOpen} entitlements={data.entitlements} memberSpaceTypes={memberTypes} role={data.user.role} onNavigate={changeView} onLocked={(id) => showUpgradeNotice(id, id === "documents" ? (locale === "ar" ? "الإيصالات والكشوفات" : "Documents & statements") : t[id])} onClose={() => setSidebarOpen(false)} onLogout={() => void logout()} />
 
       <main className="main-shell">
-        <header className="topbar">
-          <div className="topbar-title">
-            <button type="button" className="mobile-menu" onClick={() => setSidebarOpen(true)} aria-label={locale === "ar" ? "فتح القائمة" : "Open menu"} aria-expanded={sidebarOpen}><Menu size={22} /></button>
-            <div>
-              <p className="eyebrow">
-                {activeView === "account" && ledgerSpace
-                  ? (typeLabels[locale][ledgerSpace.type as keyof typeof typeLabels.ar] ?? ledgerSpace.type)
-                  : accountScope !== "all" && liveSpaces.find((space) => space.id === accountScope)
-                    ? nameOf(liveSpaces.find((space) => space.id === accountScope)!, locale)
-                    : `${t.greeting}، ${data.user.displayName.split(" ")[0]}`}
-              </p>
-              <h1>{activeView === "account" && ledgerSpace ? nameOf(ledgerSpace, locale) : t[activeView]}</h1>
-            </div>
-          </div>
-          <div className="topbar-actions">
-            <button className="language-button" onClick={() => { const next = locale === "ar" ? "en" : "ar"; setLocale(next); try { window.localStorage.setItem("wazen-locale", next); } catch { /* ignore */ } }} aria-label="Change language">
-              <Globe2 size={17} /><span>{locale === "ar" ? "EN" : "عربي"}</span>
-            </button>
-            <button type="button" className="icon-button" onClick={toggleTheme} aria-label={theme === "dark" ? (locale === "ar" ? "النهار" : "Light mode") : (locale === "ar" ? "الليل" : "Dark mode")} title={theme === "dark" ? (locale === "ar" ? "النهار" : "Day") : (locale === "ar" ? "الليل" : "Night")}>
-              {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
-            </button>
-            <NotificationBell data={data} locale={locale} onOpen={(view, spaceId) => {
-              if (dashboardNavLocked(planFeatures, view, graceTypes, memberTypes)) {
-                showUpgradeNotice(view, t[view]);
-                return;
-              }
-              changeView(view, spaceId);
-            }} />
-            <BhdSignedInSwitcher
-              user={{
-                id: data.user.bhdSub || data.user.id,
-                name: data.user.displayName,
-                email: data.user.email,
-                picture: data.user.avatarUrl ?? null,
-              }}
-              locale={locale === "en" ? "en" : "ar"}
-            />
-          </div>
-        </header>
+        <ShellTopbar
+          locale={locale}
+          theme={theme}
+          title={topbarTitle}
+          eyebrow={topbarEyebrow}
+          sidebarOpen={sidebarOpen}
+          onOpenSidebar={() => setSidebarOpen(true)}
+          onToggleLocale={() => {
+            const next = locale === "ar" ? "en" : "ar";
+            setLocale(next);
+            try { window.localStorage.setItem("wazen-locale", next); } catch { /* ignore */ }
+          }}
+          onToggleTheme={toggleTheme}
+          actions={(
+            <>
+              <NotificationBell data={data} locale={locale} onOpen={(view, spaceId) => {
+                if (dashboardNavLocked(planFeatures, view, graceTypes, memberTypes)) {
+                  showUpgradeNotice(view, t[view]);
+                  return;
+                }
+                changeView(view, spaceId);
+              }} />
+              <BhdSignedInSwitcher
+                user={{
+                  id: data.user.bhdSub || data.user.id,
+                  name: data.user.displayName,
+                  email: data.user.email,
+                  picture: data.user.avatarUrl ?? null,
+                }}
+                locale={locale === "en" ? "en" : "ar"}
+              />
+            </>
+          )}
+        />
 
         {retentionNotice ? (
           <div className="retention-warning" role="status">
@@ -2382,7 +2384,14 @@ export function WazenDashboard() {
             />
           )}
           {activeView === "account" && !ledgerSpace && (
-            <article className="panel"><div className="empty-state"><WalletCards size={28} /><strong>{locale === "ar" ? "اختر حساباً" : "Pick an account"}</strong><p>{locale === "ar" ? "لا يوجد حساب محدد. ارجع لقائمة الحسابات." : "No account selected. Go back to accounts."}</p><button type="button" className="primary-button" onClick={() => changeView("accounts")}>{locale === "ar" ? "الحسابات" : "Accounts"}</button></div></article>
+            <article className="panel">
+              <WzEmpty
+                icon={<WalletCards size={28} />}
+                title={locale === "ar" ? "اختر حساباً" : "Pick an account"}
+                text={locale === "ar" ? "لا يوجد حساب محدد. ارجع لقائمة الحسابات." : "No account selected. Go back to accounts."}
+                action={<button type="button" className="primary-button" onClick={() => changeView("accounts")}>{locale === "ar" ? "الحسابات" : "Accounts"}</button>}
+              />
+            </article>
           )}
           {(activeView === "groups" || activeView === "debts") && (viewLocked
             ? <UpgradeGate locale={locale} title={locale === "ar" ? "الديون تستدعي ترقية الباقة" : "Debts need a plan upgrade"} text={locale === "ar" ? "إدارة الديون والسلف للجمعيات غير مضمّنة في باقتك الحالية." : "Debts and credits for circles are not included in your current plan."} />
@@ -2551,26 +2560,15 @@ export function WazenDashboard() {
         }} />
       )}
       {fabCanAdd && !modal && activeView !== "category_admin" ? (
-        <div className="dashboard-fab" role="group" aria-label={locale === "ar" ? "إضافة سريعة" : "Quick add"}>
-          <button
-            type="button"
-            className="fab-income"
-            title={locale === "ar" ? "إيراد / مساهمة" : "Income / contribution"}
-            aria-label={locale === "ar" ? "إيراد أو مساهمة" : "Income or contribution"}
-            onClick={() => {
-              const space = data.spaces.find((item) => item.id === preferredTxnSpaceId);
-              setTxnInitialKind(space && space.type !== "personal" ? "contribution" : "income");
-              setModal("transaction");
-            }}
-          >+</button>
-          <button
-            type="button"
-            className="fab-expense"
-            title={locale === "ar" ? "مصروف" : "Expense"}
-            aria-label={locale === "ar" ? "مصروف" : "Expense"}
-            onClick={() => { setBudgetHint(null); setTxnInitialKind("expense"); setModal("transaction"); }}
-          >−</button>
-        </div>
+        <ShellFab
+          locale={locale}
+          onIncome={() => {
+            const space = data.spaces.find((item) => item.id === preferredTxnSpaceId);
+            setTxnInitialKind(space && space.type !== "personal" ? "contribution" : "income");
+            setModal("transaction");
+          }}
+          onExpense={() => { setBudgetHint(null); setTxnInitialKind("expense"); setModal("transaction"); }}
+        />
       ) : null}
       {modal === "wallet" && (
         <WalletModal data={data} locale={locale} defaultType={walletDefaultType} lockType={false} onClose={() => setModal(null)} onSaved={(next) => {
@@ -2729,7 +2727,7 @@ export function WazenDashboard() {
           <span>{locale === "ar" ? "القائمة" : "Menu"}</span>
         </button>
       </nav>
-    </div>
+    </AppShell>
   );
 }
 
@@ -2890,20 +2888,6 @@ function Sidebar({ locale, active, open, entitlements, memberSpaceTypes = [], ro
         <button type="button" className="sidebar-setting sidebar-logout" onClick={onLogout}><LogOut size={19} /><span>{t.logout}</span></button>
       </aside>
     </>
-  );
-}
-
-function AccountScopeBar({ locale, spaces, scope, onChange }: { locale: Locale; spaces: Space[]; scope: AccountScope; onChange: (scope: AccountScope) => void }) {
-  return (
-    <label className="account-scope-bar">
-      <span>{locale === "ar" ? "عرض" : "Show"}</span>
-      <select value={scope} onChange={(event) => onChange(event.target.value as AccountScope)} aria-label={locale === "ar" ? "تصفية الحساب" : "Filter account"}>
-        <option value="all">{locale === "ar" ? "الكل" : "All"}</option>
-        {spaces.map((space) => (
-          <option key={space.id} value={space.id}>{nameOf(space, locale)}</option>
-        ))}
-      </select>
-    </label>
   );
 }
 
