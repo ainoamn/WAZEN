@@ -15,7 +15,7 @@ import type { RosterSort } from "../lib/member-roster-export";
 import { PersonalRulesSetup, PersonalWalletPanel, confirmResetWalletData } from "../components/personal/personal-wallet";
 import { DateField } from "../components/ui/date-field";
 import { FoldWrap } from "../components/ui/collapsible-panel";
-import { WzEmpty } from "../components/ui";
+import { WzButton, WzCard, WzEmpty, WzMoney } from "../components/ui";
 import { AppShell, AccountScopeBar, ShellFab, ShellTopbar } from "../components/shell";
 import { HouseholdFamilyPanel } from "../components/household/household-family";
 import { WalletForecastPanel } from "../components/forecast/wallet-forecast";
@@ -3068,125 +3068,205 @@ function Overview({ data, fullData, locale, scope, onScope, onOpenAccount, onVie
   const previousSpend = spaces.reduce((sum, space) => sum + monthSpendForSpace(fullData, space, previousKey), 0);
   const previousNet = previousIncome - previousSpend;
   const monthTitle = now.toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB", { month: "long", year: "numeric" });
+  const singleLedger = spaces.length === 1;
+  const ledger = singleLedger ? spaces[0] : null;
+  const directory = fullData.spaces.filter((space) => (space.status ?? "active") !== "archived");
 
   return (
-    <div className="dashboard-stack fast-home fb-overview">
-      <div className="fb-overview-head">
-        <select className="fb-scope-select" value={scope} onChange={(event) => onScope(event.target.value as AccountScope)} aria-label={locale === "ar" ? "اختر الجمعية" : "Choose account"}>
-          <option value="all">{locale === "ar" ? "الكل" : "All"}</option>
-          {fullData.spaces.filter((space) => (space.status ?? "active") !== "archived").map((space) => (
-            <option key={space.id} value={space.id}>{nameOf(space, locale)}</option>
-          ))}
-        </select>
+    <div className="dashboard-stack wz-home fb-overview">
+      <div className="wz-home-toolbar fb-overview-head">
+        <label className="wz-home-scope">
+          <span>{locale === "ar" ? "الدفتر" : "Ledger"}</span>
+          <select className="fb-scope-select" value={scope} onChange={(event) => onScope(event.target.value as AccountScope)} aria-label={locale === "ar" ? "اختر الدفتر" : "Choose ledger"}>
+            <option value="all">{locale === "ar" ? "كل الدفاتر" : "All ledgers"}</option>
+            {directory.map((space) => (
+              <option key={space.id} value={space.id}>{nameOf(space, locale)}</option>
+            ))}
+          </select>
+        </label>
+        <WzButton variant="secondary" size="sm" onClick={onAddWallet}><Plus size={14} />{locale === "ar" ? "دفتر جديد" : "New ledger"}</WzButton>
       </div>
-      <div className="fb-home">
+
+      <div className="wz-home-grid fb-home">
         <FbFinanceAlerts data={data} locale={locale} />
-        <article className="fb-card">
-          <h3>{locale === "ar" ? "الموجز" : "Summary"}</h3>
-          <div className="fb-summary-row"><span>{locale === "ar" ? "رصيد" : "Balance"}</span><b>{formatMoney(totalBalance, currency, locale)}</b></div>
-          <div className="fb-summary-row"><span>{locale === "ar" ? "بطاقات الائتمان:" : "Credit cards:"}</span><b className="amount-negative">{formatMoney(cardMinor, currency, locale)}</b></div>
-          <div className="fb-summary-row fb-summary-total"><span /><b>{formatMoney(totalBalance + cardMinor, currency, locale)}</b></div>
-        </article>
-        <article className="fb-card">
-          <h3>{locale === "ar" ? "هذا الشهر" : "This month"}</h3>
-          <div className="fb-month-grid">
-            <div>
-              <div className="fb-summary-row"><b className="amount-positive">{formatMoney(monthIncome, currency, locale)}</b><span className="fb-up">▲</span></div>
-              <div className="fb-summary-row"><b className="amount-negative">{formatMoney(-monthSpend, currency, locale)}</b><span className="fb-down">▼</span></div>
-              <div className="fb-summary-row fb-summary-total"><b>{formatMoney(monthNet, currency, locale)}</b></div>
-            </div>
-            <MonthDonut income={monthIncome} spend={monthSpend} />
-          </div>
-        </article>
-        <article className="fb-card">
-          <h3>{locale === "ar" ? "الشهر الماضي" : "Last month"}</h3>
-          <div className="fb-month-grid">
-            <div>
-              <div className="fb-summary-row"><b className="amount-positive">{formatMoney(previousIncome, currency, locale)}</b><span className="fb-up">▲</span></div>
-              <div className="fb-summary-row"><b className="amount-negative">{formatMoney(-previousSpend, currency, locale)}</b><span className="fb-down">▼</span></div>
-              <div className="fb-summary-row fb-summary-total"><b>{formatMoney(previousNet, currency, locale)}</b></div>
-            </div>
-            <MonthDonut income={previousIncome} spend={previousSpend} />
-          </div>
-        </article>
 
-        <article className="fb-card">
-          <div className="fb-card-head"><h3>{locale === "ar" ? "رصيد" : "Balance"}</h3><button type="button" className="text-link" onClick={onAddWallet}>+</button></div>
-          <BalanceSpark points={spark.length ? spark : [totalBalance, totalBalance]} />
-          <div className="fb-mini-accounts">
-            {spaces.slice(0, 4).map((space) => (
-              <button type="button" key={space.id} onClick={() => onOpenAccount(space.id)}>
-                <span>{nameOf(space, locale)}</span>
-                <b className={space.balance_minor < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(space.balance_minor, space.currency, locale)}</b>
-              </button>
-            ))}
-          </div>
-        </article>
-        <article className="fb-card">
-          <div className="fb-card-head"><h3>{locale === "ar" ? "بطاقات الائتمان" : "Credit cards"}</h3><button type="button" className="text-link" onClick={() => onView("ccards")}>↗</button></div>
-          {cards.length ? cards.slice(0, 3).map((card) => {
-            const bal = Number(card.balance_minor ?? card.opening_minor ?? 0);
-            const pct = Math.min(100, Math.round((Math.abs(bal) / cardLimitBase) * 100));
-            return (
-              <div key={card.id} className="fb-mini-card">
-                <div className="fb-txn-line"><strong>{card.name}</strong><b className="amount-negative">{formatMoney(bal, currency, locale)}</b></div>
-                <div className="fb-debt-progress"><span style={{ width: `${pct}%` }} /></div>
-                <small>{pct}%</small>
+        {!singleLedger ? (
+          <WzCard className="wz-home-span">
+            <div className="wz-home-card-head">
+              <h3>{locale === "ar" ? "دفاتر منفصلة" : "Isolated ledgers"}</h3>
+            </div>
+            <p className="wz-home-note">
+              {locale === "ar"
+                ? "كل جمعية أو محفظة دفتر مستقل. لا يُجمع الرصيد عبر الدفاتر — اختر دفتراً لعرض الموجز."
+                : "Each association or wallet is its own ledger. Balances are never combined — pick one to see its summary."}
+            </p>
+            <div className="wz-ledger-list">
+              {directory.map((space) => (
+                <button type="button" key={space.id} className="wz-ledger-row" onClick={() => { onScope(space.id); onOpenAccount(space.id); }}>
+                  <span>
+                    <strong>{nameOf(space, locale)}</strong>
+                    <small>{spaceTypeLabel(space.type, locale)}</small>
+                  </span>
+                  <WzMoney
+                    minor={space.balance_minor}
+                    currency={space.currency}
+                    locale={locale}
+                    tone={space.balance_minor < 0 ? "expense" : "income"}
+                  />
+                </button>
+              ))}
+              {!directory.length ? (
+                <WzEmpty
+                  icon={<WalletCards size={22} />}
+                  title={locale === "ar" ? "لا دفاتر بعد" : "No ledgers yet"}
+                  action={<WzButton onClick={onAddWallet}><Plus size={16} />{locale === "ar" ? "دفتر جديد" : "New ledger"}</WzButton>}
+                />
+              ) : null}
+            </div>
+          </WzCard>
+        ) : (
+          <>
+            <WzCard>
+              <div className="wz-home-card-head">
+                <h3>{locale === "ar" ? "الموجز" : "Summary"}</h3>
+                <small>{nameOf(ledger!, locale)}</small>
               </div>
-            );
-          }) : <p className="modal-note">{locale === "ar" ? "لا بطاقات بعد." : "No cards yet."}</p>}
-        </article>
-        <article className="fb-card">
-          <h3>{locale === "ar" ? "آخر 7 أيام" : "Last 7 days"}</h3>
-          <div className="fb-col-chart fb-week-chart">
-            {week.map((row) => (
-              <div key={row.key} className="fb-col">
-                <div className="fb-col-pair">
-                  <i className="is-in" style={{ height: `${Math.round((row.income / weekMax) * 88)}px` }} />
-                  <i className="is-out" style={{ height: `${Math.round((row.expense / weekMax) * 88)}px` }} />
-                </div>
-                <small>{row.label}</small>
-              </div>
-            ))}
-          </div>
-        </article>
+              <div className="wz-summary-row"><span>{locale === "ar" ? "رصيد" : "Balance"}</span><WzMoney minor={totalBalance} currency={currency} locale={locale} size="lg" tone={totalBalance < 0 ? "expense" : "default"} /></div>
+              <div className="wz-summary-row"><span>{locale === "ar" ? "بطاقات الائتمان" : "Credit cards"}</span><WzMoney minor={cardMinor} currency={currency} locale={locale} tone="expense" /></div>
+              <div className="wz-summary-row is-total"><span>{locale === "ar" ? "صافي الدفتر" : "Ledger net"}</span><WzMoney minor={totalBalance + cardMinor} currency={currency} locale={locale} size="lg" /></div>
+            </WzCard>
 
-        <article className="fb-card">
-          <div className="fb-card-head"><h3>{locale === "ar" ? "الميزانيات" : "Budgets"}</h3><button type="button" className="text-link" onClick={() => onView("budgets")}>↗</button></div>
-          {rules.length ? rules.map((rule) => {
-            const limit = rule.amount_minor || rule.total_minor || 1;
-            const pct = Math.min(100, Math.round((rule.paid_minor / limit) * 100));
-            const category = fbCategoryForName(rule.name);
-            const Icon = category?.icon ?? PiggyBank;
-            return (
-              <div key={rule.id} className="fb-home-budget">
-                <div className="fb-txn-line">
-                  <strong>{rule.name}</strong>
-                  <i className="fb-cat-icon" style={{ background: category?.color ?? "#fb8c00" }}><Icon size={14} /></i>
+            <WzCard>
+              <h3>{locale === "ar" ? "هذا الشهر" : "This month"}</h3>
+              <div className="fb-month-grid">
+                <div>
+                  <div className="wz-summary-row"><WzMoney minor={monthIncome} currency={currency} locale={locale} tone="income" /><span className="fb-up">▲</span></div>
+                  <div className="wz-summary-row"><WzMoney minor={-monthSpend} currency={currency} locale={locale} tone="expense" /><span className="fb-down">▼</span></div>
+                  <div className="wz-summary-row is-total"><WzMoney minor={monthNet} currency={currency} locale={locale} /></div>
                 </div>
-                <small>{monthStart.toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB")} — {new Date(now.getFullYear(), now.getMonth() + 1, 0).toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB")} · {pct}%</small>
-                <div className="fb-debt-progress"><span style={{ width: `${pct}%`, background: "#43a047" }} /></div>
-                <div className="fb-txn-line"><span>{formatMoney(0, currency, locale)}</span><b>{formatMoney(rule.paid_minor, currency, locale)}</b><span>{formatMoney(limit, currency, locale)}</span></div>
+                <MonthDonut income={monthIncome} spend={monthSpend} />
               </div>
-            );
-          }) : <p className="modal-note">{locale === "ar" ? "لا ميزانيات هذا الشهر." : "No budgets this month."}</p>}
-        </article>
-        <article className="fb-card">
-          <div className="fb-card-head"><h3>{locale === "ar" ? "معاملات" : "Transactions"}</h3><button type="button" className="text-link" onClick={() => onView("transactions")}>↗</button></div>
-          <FbLedgerRows rows={sortTransactionsNewest(data.transactions.filter(isListedTransaction)).slice(0, 5)} data={data} locale={locale} onChanged={onTxnChanged} />
-        </article>
-        <article className="fb-card">
-          <h3>{locale === "ar" ? "صافي نقدي (معاملات)" : "Net cash (transactions)"}</h3>
-          <p className="fb-card-note">{monthTitle}</p>
-          <table className="fb-cash-table">
-            <thead><tr><th /><th>{locale === "ar" ? "مصاريف" : "Expenses"}</th><th>{locale === "ar" ? "إيرادات" : "Income"}</th></tr></thead>
-            <tbody>
-              <tr><td>{locale === "ar" ? "المعاملات" : "Count"}</td><td>{expenseCount}</td><td>{incomeCount}</td></tr>
-              <tr><td>{locale === "ar" ? "المتوسط (يوم)" : "Daily avg"}</td><td>{formatMoney(Math.round(monthSpend / Math.max(1, daysSoFar)), currency, locale)}</td><td>{formatMoney(Math.round(monthIncome / Math.max(1, daysSoFar)), currency, locale)}</td></tr>
-              <tr><td>{locale === "ar" ? "المجموع" : "Total"}</td><td className="amount-negative">{formatMoney(monthSpend, currency, locale)}</td><td className="amount-positive">{formatMoney(monthIncome, currency, locale)}</td></tr>
-            </tbody>
-          </table>
-        </article>
+            </WzCard>
+
+            <WzCard>
+              <h3>{locale === "ar" ? "الشهر الماضي" : "Last month"}</h3>
+              <div className="fb-month-grid">
+                <div>
+                  <div className="wz-summary-row"><WzMoney minor={previousIncome} currency={currency} locale={locale} tone="income" /><span className="fb-up">▲</span></div>
+                  <div className="wz-summary-row"><WzMoney minor={-previousSpend} currency={currency} locale={locale} tone="expense" /><span className="fb-down">▼</span></div>
+                  <div className="wz-summary-row is-total"><WzMoney minor={previousNet} currency={currency} locale={locale} /></div>
+                </div>
+                <MonthDonut income={previousIncome} spend={previousSpend} />
+              </div>
+            </WzCard>
+
+            <WzCard>
+              <div className="wz-home-card-head">
+                <h3>{locale === "ar" ? "الرصيد" : "Balance"}</h3>
+                <WzButton variant="ghost" size="icon" onClick={onAddWallet} aria-label={locale === "ar" ? "دفتر جديد" : "New ledger"}><Plus size={18} /></WzButton>
+              </div>
+              <BalanceSpark points={spark.length ? spark : [totalBalance, totalBalance]} />
+              <div className="wz-ledger-list wz-ledger-list--compact">
+                {spaces.slice(0, 4).map((space) => (
+                  <button type="button" key={space.id} className="wz-ledger-row" onClick={() => onOpenAccount(space.id)}>
+                    <span><strong>{nameOf(space, locale)}</strong></span>
+                    <WzMoney minor={space.balance_minor} currency={space.currency} locale={locale} tone={space.balance_minor < 0 ? "expense" : "income"} />
+                  </button>
+                ))}
+              </div>
+            </WzCard>
+
+            <WzCard>
+              <div className="wz-home-card-head">
+                <h3>{locale === "ar" ? "بطاقات الائتمان" : "Credit cards"}</h3>
+                <button type="button" className="text-link" onClick={() => onView("ccards")}>↗</button>
+              </div>
+              {cards.length ? cards.slice(0, 3).map((card) => {
+                const bal = Number(card.balance_minor ?? card.opening_minor ?? 0);
+                const pct = Math.min(100, Math.round((Math.abs(bal) / cardLimitBase) * 100));
+                return (
+                  <div key={card.id} className="wz-mini-block">
+                    <div className="wz-summary-row"><strong>{card.name}</strong><WzMoney minor={bal} currency={currency} locale={locale} tone="expense" /></div>
+                    <div className="fb-debt-progress"><span style={{ width: `${pct}%` }} /></div>
+                    <small>{pct}%</small>
+                  </div>
+                );
+              }) : <p className="wz-home-note">{locale === "ar" ? "لا بطاقات بعد." : "No cards yet."}</p>}
+            </WzCard>
+
+            <WzCard>
+              <h3>{locale === "ar" ? "آخر 7 أيام" : "Last 7 days"}</h3>
+              <div className="fb-col-chart fb-week-chart">
+                {week.map((row) => (
+                  <div key={row.key} className="fb-col">
+                    <div className="fb-col-pair">
+                      <i className="is-in" style={{ height: `${Math.round((row.income / weekMax) * 88)}px` }} />
+                      <i className="is-out" style={{ height: `${Math.round((row.expense / weekMax) * 88)}px` }} />
+                    </div>
+                    <small>{row.label}</small>
+                  </div>
+                ))}
+              </div>
+            </WzCard>
+
+            <WzCard>
+              <div className="wz-home-card-head">
+                <h3>{locale === "ar" ? "الميزانيات" : "Budgets"}</h3>
+                <button type="button" className="text-link" onClick={() => onView("budgets")}>↗</button>
+              </div>
+              {rules.length ? rules.map((rule) => {
+                const limit = rule.amount_minor || rule.total_minor || 1;
+                const pct = Math.min(100, Math.round((rule.paid_minor / limit) * 100));
+                const category = fbCategoryForName(rule.name);
+                const Icon = category?.icon ?? PiggyBank;
+                return (
+                  <div key={rule.id} className="wz-mini-block">
+                    <div className="wz-summary-row">
+                      <strong>{rule.name}</strong>
+                      <i className="fb-cat-icon" style={{ background: category?.color ?? "#0d7a65" }}><Icon size={14} /></i>
+                    </div>
+                    <small>{monthStart.toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB")} — {new Date(now.getFullYear(), now.getMonth() + 1, 0).toLocaleDateString(locale === "ar" ? "ar-OM" : "en-GB")} · {pct}%</small>
+                    <div className="fb-debt-progress"><span style={{ width: `${pct}%`, background: "var(--wz-income)" }} /></div>
+                    <div className="wz-summary-row">
+                      <WzMoney minor={0} currency={currency} locale={locale} tone="muted" />
+                      <WzMoney minor={rule.paid_minor} currency={currency} locale={locale} />
+                      <WzMoney minor={limit} currency={currency} locale={locale} tone="muted" />
+                    </div>
+                  </div>
+                );
+              }) : <p className="wz-home-note">{locale === "ar" ? "لا ميزانيات هذا الشهر." : "No budgets this month."}</p>}
+            </WzCard>
+
+            <WzCard>
+              <div className="wz-home-card-head">
+                <h3>{locale === "ar" ? "معاملات" : "Transactions"}</h3>
+                <button type="button" className="text-link" onClick={() => onView("transactions")}>↗</button>
+              </div>
+              <FbLedgerRows rows={sortTransactionsNewest(data.transactions.filter(isListedTransaction)).slice(0, 5)} data={data} locale={locale} onChanged={onTxnChanged} />
+            </WzCard>
+
+            <WzCard>
+              <h3>{locale === "ar" ? "صافي نقدي" : "Net cash"}</h3>
+              <p className="wz-home-note">{monthTitle}</p>
+              <table className="fb-cash-table wz-cash-table">
+                <thead><tr><th /><th>{locale === "ar" ? "مصاريف" : "Expenses"}</th><th>{locale === "ar" ? "إيرادات" : "Income"}</th></tr></thead>
+                <tbody>
+                  <tr><td>{locale === "ar" ? "المعاملات" : "Count"}</td><td>{expenseCount}</td><td>{incomeCount}</td></tr>
+                  <tr>
+                    <td>{locale === "ar" ? "المتوسط (يوم)" : "Daily avg"}</td>
+                    <td><WzMoney minor={Math.round(monthSpend / Math.max(1, daysSoFar))} currency={currency} locale={locale} tone="expense" /></td>
+                    <td><WzMoney minor={Math.round(monthIncome / Math.max(1, daysSoFar))} currency={currency} locale={locale} tone="income" /></td>
+                  </tr>
+                  <tr>
+                    <td>{locale === "ar" ? "المجموع" : "Total"}</td>
+                    <td><WzMoney minor={monthSpend} currency={currency} locale={locale} tone="expense" /></td>
+                    <td><WzMoney minor={monthIncome} currency={currency} locale={locale} tone="income" /></td>
+                  </tr>
+                </tbody>
+              </table>
+            </WzCard>
+          </>
+        )}
       </div>
     </div>
   );
@@ -6808,46 +6888,51 @@ function AccountsView({ data, allSpaces, locale, scope, onScope, onAddWallet, on
 
   if (scope === "all" || !activeSpace) {
     return (
-      <div className="fb-accounts-page">
-        <article className="fb-card fb-accounts-total">
-          <div className="fb-accounts-isolated-note">
-            <strong>{locale === "ar" ? "دفاتر منفصلة" : "Isolated ledgers"}</strong>
-            <p className="modal-note">
-              {locale === "ar"
-                ? "كل جمعية أو محفظة دفتر مستقل. لا يُجمع رصيدها مع غيرها. اختر دفتراً للدخول إليه."
-                : "Each association or wallet is its own ledger. Balances are never combined. Pick one to open."}
-            </p>
+      <div className="wz-accounts-page fb-accounts-page">
+        <WzCard className="wz-accounts-banner">
+          <div className="wz-home-card-head">
+            <div>
+              <h3>{locale === "ar" ? "دفاتر منفصلة" : "Isolated ledgers"}</h3>
+              <p className="wz-home-note">
+                {locale === "ar"
+                  ? "كل جمعية أو محفظة دفتر مستقل. لا يُجمع رصيدها مع غيرها. اختر دفتراً للدخول إليه."
+                  : "Each association or wallet is its own ledger. Balances are never combined. Pick one to open."}
+              </p>
+            </div>
+            <WzButton variant="secondary" size="sm" onClick={onAddWallet}><Plus size={14} />{locale === "ar" ? "دفتر جديد" : "New ledger"}</WzButton>
           </div>
-          <button type="button" className="secondary-button compact fb-accounts-add" onClick={onAddWallet}><Plus size={14} />{locale === "ar" ? "دفتر جديد" : "New ledger"}</button>
-        </article>
-        <div className="fb-account-cards">
+        </WzCard>
+        <div className="wz-account-cards fb-account-cards">
           {directory.map((space) => (
-            <article key={space.id} className="fb-account-card is-static">
+            <WzCard key={space.id} className="wz-account-card" variant="flush">
               <button
                 type="button"
-                className="fb-account-card-main"
+                className="wz-account-card-main fb-account-card-main"
                 onClick={() => { onScope(space.id); onOpenAccount(space.id); }}
               >
-                <div className="fb-txn-line">
+                <div className="wz-summary-row">
                   <strong>{nameOf(space, locale)}</strong>
-                  <b className={space.balance_minor < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(space.balance_minor, space.currency, locale)}</b>
+                  <WzMoney
+                    minor={space.balance_minor}
+                    currency={space.currency}
+                    locale={locale}
+                    tone={space.balance_minor < 0 ? "expense" : "income"}
+                  />
                 </div>
                 <small>{spaceTypeLabel(space.type, locale)}</small>
               </button>
-              <footer className="fb-account-card-footer">
-                <button type="button" className="secondary-button compact" onClick={() => { onScope(space.id); }}>{locale === "ar" ? "تحديد هذا الدفتر" : "Use this ledger"}</button>
-                <div className="fb-account-tools">
-                  <button type="button" className="item-mini" aria-label={locale === "ar" ? "عرض" : "View"} onClick={() => { onScope(space.id); onOpenAccount(space.id); }}><Eye size={16} /></button>
-                </div>
+              <footer className="wz-account-card-footer fb-account-card-footer">
+                <WzButton variant="secondary" size="sm" onClick={() => { onScope(space.id); }}>{locale === "ar" ? "تحديد هذا الدفتر" : "Use this ledger"}</WzButton>
+                <button type="button" className="item-mini" aria-label={locale === "ar" ? "عرض" : "View"} onClick={() => { onScope(space.id); onOpenAccount(space.id); }}><Eye size={16} /></button>
               </footer>
-            </article>
+            </WzCard>
           ))}
           {!directory.length ? (
-            <div className="empty-state">
-              <WalletCards size={22} />
-              <span>{locale === "ar" ? "لا دفاتر بعد." : "No ledgers yet."}</span>
-              <button type="button" className="primary-button" onClick={onAddWallet}><Plus size={16} />{locale === "ar" ? "دفتر جديد" : "New ledger"}</button>
-            </div>
+            <WzEmpty
+              icon={<WalletCards size={22} />}
+              title={locale === "ar" ? "لا دفاتر بعد" : "No ledgers yet"}
+              action={<WzButton onClick={onAddWallet}><Plus size={16} />{locale === "ar" ? "دفتر جديد" : "New ledger"}</WzButton>}
+            />
           ) : null}
         </div>
       </div>
@@ -6869,42 +6954,45 @@ function AccountsView({ data, allSpaces, locale, scope, onScope, onAddWallet, on
   const currency = activeSpace.currency;
 
   return (
-    <div className="fb-accounts-page">
-      <article className="fb-card fb-accounts-total">
-        <div className="fb-total-toggle" role="group">
+    <div className="wz-accounts-page fb-accounts-page">
+      <WzCard className="wz-accounts-banner">
+        <div className="wz-summary-row is-total">
           <span>{locale === "ar" ? "رصيد هذا الدفتر فقط" : "This ledger only"}</span>
-          <b className={total < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(total, currency, locale)}</b>
+          <WzMoney minor={total} currency={currency} locale={locale} size="xl" tone={total < 0 ? "expense" : "income"} />
         </div>
-        <p className="modal-note fb-accounts-isolated-hint">
+        <p className="wz-home-note">
           {locale === "ar"
             ? `${nameOf(activeSpace, locale)} — دفتر معزول. لا يُخلط مع الجمعيات أو المحافظ الأخرى.`
             : `${nameOf(activeSpace, locale)} — isolated ledger. Not mixed with other associations or wallets.`}
         </p>
-        <div className="section-title-actions wrap">
-          <button type="button" className="secondary-button compact" onClick={() => onScope("all")}>{locale === "ar" ? "كل الدفاتر" : "All ledgers"}</button>
-          <button type="button" className="secondary-button compact fb-accounts-add" onClick={onAddWallet}><Plus size={14} />{locale === "ar" ? "دفتر جديد" : "New ledger"}</button>
+        <div className="wz-home-toolbar">
+          <WzButton variant="secondary" size="sm" onClick={() => onScope("all")}>{locale === "ar" ? "كل الدفاتر" : "All ledgers"}</WzButton>
+          <WzButton variant="secondary" size="sm" onClick={onAddWallet}><Plus size={14} />{locale === "ar" ? "دفتر جديد" : "New ledger"}</WzButton>
         </div>
-      </article>
-      <div className="fb-account-cards">
+      </WzCard>
+      <div className="wz-account-cards fb-account-cards">
         {rows.map((row) => {
           const open = expandedId === row.id;
           return (
-            <article key={row.id} className="fb-account-card is-static is-default">
-              <button type="button" className="fb-account-card-main" onClick={() => setExpandedId(open ? null : row.id)}>
-                <div className="fb-txn-line">
+            <WzCard key={row.id} className="wz-account-card is-active" variant="flush">
+              <button type="button" className="wz-account-card-main fb-account-card-main" onClick={() => setExpandedId(open ? null : row.id)}>
+                <div className="wz-summary-row">
                   <strong>{row.name}</strong>
-                  <b className={row.balance < 0 ? "amount-negative" : "amount-positive"}>{formatMoney(row.balance, currency, locale)}</b>
+                  <WzMoney minor={row.balance} currency={currency} locale={locale} tone={row.balance < 0 ? "expense" : "income"} />
                 </div>
                 <small>{row.kind}</small>
               </button>
               {open ? (
                 <div className="fb-account-details">
                   <div>{locale === "ar" ? "العملة" : "Currency"}: {currency}</div>
-                  <div>{locale === "ar" ? "الرصيد الحالي" : "Current amount"}: {formatMoney(row.balance, currency, locale)}</div>
+                  <div className="wz-summary-row">
+                    <span>{locale === "ar" ? "الرصيد الحالي" : "Current amount"}</span>
+                    <WzMoney minor={row.balance} currency={currency} locale={locale} />
+                  </div>
                 </div>
               ) : null}
-              <footer className="fb-account-card-footer">
-                <span className="fb-card-note">{locale === "ar" ? "ضمن هذا الدفتر فقط" : "Inside this ledger only"}</span>
+              <footer className="wz-account-card-footer fb-account-card-footer">
+                <span className="wz-home-note">{locale === "ar" ? "ضمن هذا الدفتر فقط" : "Inside this ledger only"}</span>
                 <div className="fb-account-tools">
                   {row.isSpace ? (
                     <>
@@ -6920,7 +7008,7 @@ function AccountsView({ data, allSpaces, locale, scope, onScope, onAddWallet, on
                   ) : null}
                 </div>
               </footer>
-            </article>
+            </WzCard>
           );
         })}
       </div>
