@@ -6,8 +6,8 @@
 |--|--|
 | **الفرع** | `main` |
 | **المستودع** | https://github.com/ainoamn/WAZEN |
-| **آخر عمل** | 2 ديسمبر 2026 — Design system + شل وازِن (`wz-shell`) فوق fast-shell |
-| **buildId حي** | `d9be351675c330f049af053fe6daca13c33e6747` |
+| **آخر عمل** | 2 ديسمبر 2026 — نظرة عامة + حسابات على WzCard/WzMoney (دفاتر معزولة) |
+| **buildId حي** | `3cc7da53525ae76bbb5259476abaa197a2937251` |
 | **الإنتاج** | https://wazen.bhd-om.com |
 | **تفاصيل 4 أكتوبر (سياسة الجلسة)** | [HANDOFF-2026-10-04-SESSION-POLICY.md](./HANDOFF-2026-10-04-SESSION-POLICY.md) |
 | **تفاصيل 11 سبتمبر** | [HANDOFF-2026-09-11.md](./HANDOFF-2026-09-11.md) |
@@ -133,8 +133,9 @@ npm install
 | إصلاح قائمة الفئات: لا تكرار «تعديل» بسبب تصادم معرّف المجموعة والفرعي | ✅ على `main` ومنشور (`b8d3adc`) |
 | الحسابات: لا مجموع عبر الجمعيات؛ كل جمعية/محفظة دفتر معزول يُختار ثم يُعرض وحده | ✅ على `main` ومنشور (`15e59d7`) |
 | Design system: توكنات `--wz-*` + `AppShell`/`ShellTopbar`/`ShellFab`/`AccountScopeBar` + primitives | ✅ على `main` ومنشور (`d9be351`) — انظر [UI-DESIGN-SYSTEM.md](./UI-DESIGN-SYSTEM.md) |
+| نظرة عامة + حسابات: `WzCard`/`WzMoney` بلا مجموع عبر الدفاتر | ✅ على `main` ومنشور (`3cc7da5`) |
 
-**الإنتاج:** https://wazen.bhd-om.com — `buildId` الحي: `d9be351675c330f049af053fe6daca13c33e6747` (شل وازِن الأخضر + نظام التصميم، 2 ديسمبر 2026).
+**الإنتاج:** https://wazen.bhd-om.com — `buildId` الحي: `3cc7da53525ae76bbb5259476abaa197a2937251` (نظرة عامة/حسابات على نظام التصميم، 2 ديسمبر 2026).
 
 Vercel كان يرفض `8aaedce` لأن Hobby لا يسمح بـ cron كل 5 دقائق. `426551d` يُشغّل `/api/jobs/tick` مرة يومياً في 02:00 و03:00 و06:00 و14:00 UTC. CI `verify` ما زال يفشل على lint قديم؛ Vercel لا ينتظره.
 
